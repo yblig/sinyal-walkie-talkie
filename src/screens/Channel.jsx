@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2 } from 'lucide-react';
+import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2, Send, MessageSquare } from 'lucide-react';
 import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
 import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn, ConnBanner } from '../components/ui.jsx';
-import { openInvite, MemberSheet, LcdBadge } from '../components/sheets.jsx';
+import { openInvite, MemberSheet, LcdBadge, SmsLocationSheet } from '../components/sheets.jsx';
 import PTT from '../components/PTT.jsx';
 import MapView from '../components/MapView.jsx';
 import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
 import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
 import { setActiveGroup, sendPing, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
-import { distM, fmtDist, timeAgo } from '../lib/location.js';
+import { distM, fmtDist, timeAgo, fmtCoord } from '../lib/location.js';
 import { randId } from '../lib/crypto.js';
 import { wifiAvailable, teachCurrent, resetHistory, ROOM_TYPES } from '../lib/rooms.js';
 import { nav } from '../nav.js';
@@ -97,7 +97,10 @@ function RadioTab({ gid }) {
         <div className="deck-row" style={{ alignItems: 'flex-end' }}>
           <Press className="deck-side" aria-label="Panggil" onClick={async () => { await sendPing(gid, 'ping'); sfx('ping'); toast('Semua anggota dipanggil', 'ok'); }}><Bell size={22} /></Press>
           <PTT gid={gid} />
-          <Press className="deck-side sos" aria-label="SOS" onClick={async () => { if (await confirmDialog({ title: 'Kirim SOS?', text: 'Semua anggota dapet tanda darurat plus lokasi terakhir kamu.', ok: 'Kirim SOS', danger: true })) { await sendPing(gid, 'sos'); buzz('heavy'); } }}><Siren size={22} /></Press>
+          <Press className="deck-side sos" aria-label="SOS" onClick={async () => {
+            if (S().conn !== 'online') { openSheet(SmsLocationSheet, { gid, sos: true }); return; }
+            if (await confirmDialog({ title: 'Kirim SOS?', text: 'Semua anggota dapet tanda darurat plus lokasi terakhir kamu. Mau sekalian kirim SMS juga? Bisa dari tab Peta.', ok: 'Kirim SOS', danger: true })) { await sendPing(gid, 'sos'); buzz('heavy'); }
+          }}><Siren size={22} /></Press>
         </div>
         <div className="leds">
           <span className={`led ${tx ? 'tx' : ''}`}><i />TX</span>
@@ -128,11 +131,21 @@ function MapTab({ gid }) {
   const myLoc = useStore(s => s.myLoc);
   const [fitKey, setFitKey] = useState(0);
   const withLoc = people.filter(p => p.card.loc);
+  const conn = useStore(s => s.conn);
   return (
     <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })} />
       {myLoc && <div className="acc-pill"><span style={{ width: 8, height: 8, borderRadius: 4, background: myLoc.acc < 10 ? 'var(--green)' : myLoc.acc < 30 ? 'var(--yellow)' : 'var(--danger)' }} /> GPS ±{Math.round(myLoc.acc)} m</div>}
       <div className="map-panel">
+        {conn !== 'online' && (
+          <div className="card" style={{ padding: 12, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>Nggak ada internet</div>
+              <div className="muted" style={{ fontSize: 12 }}>{myLoc ? `Kamu di ${fmtCoord(myLoc.lat, myLoc.lng)} · jejak tetap kecatat` : 'GPS tetap jalan, jejak kamu kecatat'}</div>
+            </div>
+            <button className="btn primary sm" onClick={() => { tapFx(); openSheet(SmsLocationSheet, { gid }); }}><Send size={15} /> SMS lokasi</button>
+          </div>
+        )}
         {(!share || locStatus === 'denied') && (
           <div className="card" style={{ padding: 12, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', fontSize: 13.5 }}>
             <MapPinOff size={18} color="var(--danger)" /><span style={{ flex: 1 }}>{!share ? 'Lokasi kamu lagi disembunyikan (mode hantu).' : 'Izin lokasi belum dikasih.'}</span>

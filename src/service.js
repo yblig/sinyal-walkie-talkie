@@ -5,7 +5,7 @@ import { S, set, toast, patchGroup, setMember, addMessage, patchMessage, myCurre
 import { voiceStore, player } from './lib/voice.js';
 import { sfx, buzz } from './lib/sfx.js';
 import { notify } from './lib/device.js';
-import { distM, onLocation } from './lib/location.js';
+import { distM, onLocation, getTrail } from './lib/location.js';
 
 const TTL = 24 * 3600 * 1000;
 const T = {
@@ -262,7 +262,8 @@ export function myCard() {
   const loc = st.shareLocation && S().myLoc && Date.now() - S().myLoc.ts < 10 * 60000 ? S().myLoc : null;
   const room = st.shareLocation ? myCurrentRoom() : null;
   return {
-    uid: me.uid, name: me.name, color: me.color, phoneHash: me.phoneHash, ts: Date.now(),
+    uid: me.uid, name: me.name, color: me.color, phoneHash: me.phoneHash, phone: me.phone || null, ts: Date.now(),
+    trail: st.shareLocation ? getTrail(40) : [],
     share: st.shareLocation,
     loc: loc ? { lat: +loc.lat.toFixed(7), lng: +loc.lng.toFixed(7), acc: loc.acc, ts: loc.ts, heading: loc.heading, speed: loc.speed } : null,
     room: room ? { planId: room.planId, roomId: room.roomId, name: room.name, type: room.type, conf: room.conf ?? 1, manual: S().myRoom.mode === 'manual', ts: room.ts || Date.now() } : null,

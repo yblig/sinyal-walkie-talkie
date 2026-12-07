@@ -33,7 +33,7 @@ function markerHtml(card, online, talking) {
 export default function MapView({ people, onSelect, fitKey }) {
   const box = useRef(null);
   const mapRef = useRef(null);
-  const layer = useRef({ markers: new Map(), circles: new Map(), me: null, meCircle: null, tiles: null, mode: null });
+  const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null });
   const myLoc = useStore(s => s.myLoc);
   const themeSetting = useStore(s => s.settings.theme);
   const rx = useStore(s => s.rx);
@@ -83,6 +83,13 @@ export default function MapView({ people, onSelect, fitKey }) {
         if (m._html !== html) m.setIcon(L.divIcon({ html, className: '', iconSize: [46, 46], iconAnchor: [23, 53] }));
       }
       m._html = html;
+      const tr = (p.card.trail || []).map(t => [t[0], t[1]]);
+      if (tr.length > 1) {
+        tr.push(ll);
+        let pl = l.trails.get(p.key);
+        if (!pl) { pl = L.polyline(tr, { color: p.card.color, weight: 3.5, opacity: 0.75, dashArray: '2 8', lineCap: 'round' }).addTo(map); l.trails.set(p.key, pl); }
+        else pl.setLatLngs(tr);
+      } else if (l.trails.has(p.key)) { map.removeLayer(l.trails.get(p.key)); l.trails.delete(p.key); }
       let c = l.circles.get(p.key);
       const r = Math.max(2, p.card.loc.acc || 10);
       if (!c) { c = L.circle(ll, { radius: r, color: p.card.color, weight: 1.5, fillOpacity: 0.12, opacity: 0.6 }).addTo(map); l.circles.set(p.key, c); }
@@ -90,6 +97,7 @@ export default function MapView({ people, onSelect, fitKey }) {
     }
     for (const [k, m] of l.markers) if (!seen.has(k)) { map.removeLayer(m); l.markers.delete(k); }
     for (const [k, c] of l.circles) if (!seen.has(k)) { map.removeLayer(c); l.circles.delete(k); }
+    for (const [k, t] of l.trails) if (!seen.has(k)) { map.removeLayer(t); l.trails.delete(k); }
     if (!fitted.current) { if (fit(false)) fitted.current = true; }
   }, [people, rx]);
 

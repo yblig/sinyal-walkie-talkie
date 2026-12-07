@@ -91,6 +91,14 @@ export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navi
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const isWeb = !isNative;
 
+// Opens the SMS app with recipients + text. SMS works with weak signal and no mobile data.
+export function openSms(numbers, body) {
+  const nums = numbers.filter(Boolean).map(n => '+' + n.replace(/^\+/, ''));
+  const b = encodeURIComponent(body);
+  const url = isIOS() ? `sms:/open?addresses=${nums.join(',')}&body=${b}` : `sms:${nums.join(',')}?body=${b}`;
+  window.location.href = url;
+}
+
 // invite code from a link like https://…/#join=SNY-xxxx (the fragment never reaches any server)
 export let pendingJoin = null;
 try {

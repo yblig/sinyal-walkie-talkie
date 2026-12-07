@@ -3,6 +3,31 @@
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
 import { S, set } from '../store.js';
+import { storage } from './storage.js';
+
+// ---- breadcrumb trail: recorded even without internet, shared when signal is back
+const TRAIL_MS = 12 * 3600 * 1000;
+let track = storage.get('track', []);          // [[lat, lng, ts, acc]]
+let trackSaveT = null;
+function addTrack(s) {
+  if (s.acc > 60) return;
+  const last = track[track.length - 1];
+  if (last && distM({ lat: last[0], lng: last[1] }, s) < Math.max(12, s.acc) && s.ts - last[2] < 120000) return;
+  track.push([+s.lat.toFixed(6), +s.lng.toFixed(6), s.ts, Math.round(s.acc)]);
+  const cut = Date.now() - TRAIL_MS;
+  track = track.filter(p => p[2] > cut).slice(-600);
+  clearTimeout(trackSaveT);
+  trackSaveT = setTimeout(() => storage.set('track', track), 1500);
+}
+export function getTrail(n = 40) {
+  const cut = Date.now() - TRAIL_MS;
+  const t = track.filter(p => p[2] > cut);
+  if (t.length <= n) return t.map(p => [p[0], p[1], p[2]]);
+  const out = [];
+  for (let i = 0; i < n; i++) { const p = t[Math.round((i / (n - 1)) * (t.length - 1))]; out.push([p[0], p[1], p[2]]); }
+  return out;
+}
+export function clearTrail() { track = []; storage.set('track', []); }
 
 let watchId = null;
 let recent = [];        // raw fixes { lat, lng, acc, ts }
@@ -47,6 +72,7 @@ function handle(pos) {
   const s = smooth(fix);
   if (!s) return;
   set({ myLoc: s, locStatus: 'ok' });
+  addTrack(s);
   listeners.forEach(f => f(s));
 }
 
@@ -100,6 +126,7 @@ export async function initBattery() {
   } catch { /* unsupported */ }
 }
 
+export function fmtCoord(lat, lng) { return `${lat.toFixed(5)}, ${lng.toFixed(5)}`; }
 export function mapsLink(lat, lng) { return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`; }
 
 export function timeAgo(ts) {

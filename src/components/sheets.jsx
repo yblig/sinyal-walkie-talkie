@@ -7,8 +7,8 @@ import { Avatar, Press, openSheet } from './ui.jsx';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { inviteCode, parseInviteCode } from '../lib/crypto.js';
 import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile } from '../service.js';
-import { copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, nameFromLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
-import { distM, fmtDist, timeAgo, mapsLink } from '../lib/location.js';
+import { openSms, copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, nameFromLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
+import { distM, fmtDist, timeAgo, mapsLink, fmtCoord } from '../lib/location.js';
 import { nav } from '../nav.js';
 
 function ColorPick({ value, onChange }) {
@@ -257,3 +257,60 @@ export function LcdBadge({ gid, color, size = 66 }) {
 }
 export { frequency };
 export const Motion = motion;
+
+// Send my position by SMS: works with weak signal and no internet.
+export function SmsLocationSheet({ gid, sos = false, close }) {
+  const myLoc = useStore(s => s.myLoc);
+  const members = useStore(s => s.members);
+  const groups = useStore(s => s.groups);
+  const meUid = S().profile.uid;
+  const people = [];
+  const seen = new Set();
+  for (const [g, ms] of Object.entries(members)) {
+    if (!groups[g] || (gid && g !== gid)) continue;
+    for (const m of Object.values(ms)) if (m.uid !== meUid && m.phone && !seen.has(m.uid)) { seen.add(m.uid); people.push(m); }
+  }
+  const [picked, setPicked] = useState(() => new Set(people.map(p => p.uid)));
+  const toggle = uid => { tapFx(); setPicked(s => { const n = new Set(s); n.has(uid) ? n.delete(uid) : n.add(uid); return n; }); };
+  const name = S().profile.name;
+  const fresh = myLoc && Date.now() - myLoc.ts < 5 * 60000;
+  function send() {
+    if (!myLoc) return;
+    const t = new Date(myLoc.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    const body = `${sos ? 'SOS! ' : ''}Lokasi ${name} (jam ${t}, akurasi ±${Math.round(myLoc.acc)} m):\n${fmtCoord(myLoc.lat, myLoc.lng)}\nhttps://maps.google.com/?q=${myLoc.lat.toFixed(6)},${myLoc.lng.toFixed(6)}${sos ? '\nTolong, aku butuh bantuan.' : ''}\n- dikirim dari Sinyal`;
+    sfx(sos ? 'ping' : 'confirm'); buzz(sos ? 'heavy' : 'success');
+    openSms(people.filter(p => picked.has(p.uid)).map(p => p.phone), body);
+    close();
+  }
+  return (
+    <>
+      <h3>{sos ? 'SOS lewat SMS' : 'Kirim lokasi lewat SMS'}</h3>
+      <p className="muted" style={{ fontSize: 13.5, marginBottom: 12 }}>Nggak butuh internet. Cukup ada sinyal HP walau cuma 1 bar. Biaya SMS biasa dari operator.</p>
+      <div className="sheet-body">
+        <div className="card" style={{ padding: 14, marginBottom: 12, background: sos ? 'var(--danger-soft)' : 'var(--surface2)', borderColor: sos ? 'color-mix(in srgb, var(--danger) 40%, transparent)' : undefined }}>
+          {myLoc ? (
+            <>
+              <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>LOKASI KAMU {fresh ? '' : '(TERAKHIR)'}</div>
+              <div className="mono" style={{ fontSize: 19, fontWeight: 700, margin: '4px 0' }}>{fmtCoord(myLoc.lat, myLoc.lng)}</div>
+              <div className="muted" style={{ fontSize: 12.5 }}>±{Math.round(myLoc.acc)} m · {timeAgo(myLoc.ts)}</div>
+            </>
+          ) : <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}><Loader2 size={16} className="spin" /> Nunggu sinyal GPS… keluar ke tempat terbuka biar cepet.</div>}
+        </div>
+        <div className="section-title">Kirim ke</div>
+        {people.length ? (
+          <div className="list">
+            {people.map(p => (
+              <Press key={p.uid} className="row" onClick={() => toggle(p.uid)}>
+                <Avatar name={p.name} color={p.color} size={38} />
+                <div className="grow"><div className="t1">{p.name}</div><div className="t2">{prettyPhone(p.phone)}</div></div>
+                <span style={{ width: 26, height: 26, borderRadius: 8, border: '2px solid var(--line2)', display: 'grid', placeItems: 'center', background: picked.has(p.uid) ? 'var(--primary)' : 'transparent', borderColor: picked.has(p.uid) ? 'var(--primary)' : undefined }}>{picked.has(p.uid) && <Check size={16} color="var(--primary-ink)" strokeWidth={3} />}</span>
+              </Press>
+            ))}
+          </div>
+        ) : <p className="muted" style={{ fontSize: 13.5 }}>Belum ada anggota yang nomor HP-nya kesimpen. Kamu tetap bisa pilih penerima sendiri di aplikasi SMS.</p>}
+        <button className={`btn ${sos ? 'danger' : 'primary'} block wiz-big`} style={{ marginTop: 14 }} disabled={!myLoc} onClick={send}><Send size={20} /> {sos ? 'Kirim SOS' : 'Buka SMS'}</button>
+        <div style={{ height: 6 }} />
+      </div>
+    </>
+  );
+}

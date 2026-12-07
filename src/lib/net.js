@@ -25,6 +25,9 @@ class Net {
     this.statusFns = new Set();
     this.status = 'offline';
     this.connectFns = new Set();
+    // react to the phone losing / regaining internet right away instead of waiting for keepalive
+    window.addEventListener('offline', () => { this.setStatus('offline'); try { this.client?.stream?.destroy?.(); } catch { /* ignore */ } });
+    window.addEventListener('online', () => { if (this.client && !this.client.connected) { this.setStatus('connecting'); try { this.client.reconnect(); } catch { /* ignore */ } } });
   }
 
   setStatus(s) { if (this.status === s) return; this.status = s; this.statusFns.forEach(f => f(s)); }
@@ -35,7 +38,7 @@ class Net {
     this.disconnect();
     this.setStatus('connecting');
     const c = mqtt.connect(url, {
-      clientId, clean: true, keepalive: 30, reconnectPeriod: 3000, connectTimeout: 12000,
+      clientId, clean: true, keepalive: 20, reconnectPeriod: 3000, connectTimeout: 12000,
       protocolVersion: 4, resubscribe: false, will
     });
     this.client = c;
