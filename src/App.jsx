@@ -6,7 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { useStore, S } from './store.js';
 import { native } from './lib/native.js';
-import { Layers, Toasts } from './components/ui.jsx';
+import { Layers, Toasts, closeTop } from './components/ui.jsx';
 import { tapFx } from './lib/sfx.js';
 import { startServices, publishMember, reconnect, net } from './service.js';
 import { startLocation, initBattery } from './lib/location.js';
@@ -18,10 +18,11 @@ import WorldMap from './screens/WorldMap.jsx';
 import ContactsScreen from './screens/Contacts.jsx';
 import Profile from './screens/Profile.jsx';
 import PlanEditor from './screens/PlanEditor.jsx';
+import RoomWizard from './screens/RoomWizard.jsx';
 import InviteWatcher from './screens/InviteWatcher.jsx';
 
 
-const SCREENS = { channel: Channel, plan: PlanEditor };
+const SCREENS = { channel: Channel, plan: PlanEditor, wizard: RoomWizard };
 const TABS = [
   { id: 'kanal', label: 'Kanal', Icon: Radio },
   { id: 'peta', label: 'Peta', Icon: MapIcon },
@@ -72,6 +73,7 @@ function Main() {
     startRoomLoop();
     initBattery();
     const offBack = native.onBack(() => {
+      if (closeTop()) return true;
       const st = useNav.getState();
       if (st.stack.length) { nav.pop(); return true; }
       if (st.tab !== 'kanal') { nav.tab('kanal'); return true; }
@@ -87,7 +89,7 @@ function Main() {
   return (
     <div className="shell">
       <AnimatePresence initial={false} mode="popLayout">
-        <motion.div key={tab} className="screen" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
+        <motion.div key={tab} className="screen tabscreen" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
           <TabScreen />
         </motion.div>
       </AnimatePresence>

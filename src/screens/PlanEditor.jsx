@@ -138,7 +138,8 @@ export default function PlanEditor({ planId, gid }) {
         <Press className="chip" onClick={quickAdd}><LayoutGrid size={15} /> Tambah 3×3</Press>
         <Press className="chip" onClick={() => setFitKey(k => k + 1)}><Maximize size={15} /> Pas layar</Press>
       </div>
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      <div className="editor-body">
+      <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         <PlanCanvas plan={plan} editable tool={tool} selectedId={sel} onSelect={id => { if (id !== sel) { if (id) tapFx(); setSel(id); setTest(null); } }} onRoomsChange={setRooms} onDrawn={onDrawn} fitKey={fitKey} highlightRoomId={test?.result?.roomId} />
         {tool === 'draw' && !plan.rooms.length && (
           <div style={{ position: 'absolute', left: 16, right: 16, top: 16, pointerEvents: 'none' }} className="card">
@@ -148,7 +149,7 @@ export default function PlanEditor({ planId, gid }) {
       </div>
       <AnimatePresence mode="wait">
         <motion.div key={room ? 'room' : 'list'} initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 30, opacity: 0 }} transition={{ duration: .2 }}
-          style={{ background: 'var(--surface)', borderTop: '1px solid var(--line2)', borderRadius: '24px 24px 0 0', padding: '14px 16px calc(var(--bottom) + 14px)', maxHeight: '48%', overflowY: 'auto' }}>
+          className="editor-panel">
           {room ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', gap: 10 }}>
@@ -201,6 +202,7 @@ export default function PlanEditor({ planId, gid }) {
           )}
         </motion.div>
       </AnimatePresence>
+      </div>
     </>
   );
 }

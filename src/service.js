@@ -371,7 +371,7 @@ function mergeRooms(a = [], b = []) {
     if (!old) return r;
     const ids = new Set((r.samples || []).map(s => s.id));
     const extra = (old.samples || []).filter(s => !ids.has(s.id) && s.ts > (r.samplesResetAt || 0));
-    return { ...r, samples: [...(r.samples || []), ...extra].slice(-24) };
+    return { ...r, samples: [...(r.samples || []), ...extra].slice(-40) };
   });
 }
 
@@ -445,3 +445,17 @@ export async function wipeAll() {
 }
 
 export { net };
+
+// ------------------------------------------------------------------ room helpers
+export async function addRoomSamples(planId, roomId, samples) {
+  const p = S().plans[planId];
+  if (!p) return null;
+  const rooms = p.rooms.map(r => (r.id === roomId ? { ...r, samples: [...(r.samples || []), ...samples].slice(-40) } : r));
+  return savePlan({ ...p, rooms });
+}
+
+export async function ensurePlan(gid, name = 'Rumah') {
+  const existing = Object.values(S().plans).filter(p => p.gid === gid);
+  if (existing.length) return existing[0];
+  return savePlan({ id: C.randId(6), gid, name, w: 12, h: 10, rooms: [] });
+}

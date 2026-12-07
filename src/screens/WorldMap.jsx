@@ -34,12 +34,12 @@ export default function WorldMap() {
         <div className="title"><h1>Peta</h1><div className="sub"><Conn /> · {people.filter(p => p.card.loc).length} orang kelihatan</div></div>
       </div>
       {gl.length ? (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', paddingTop: 'calc(var(--top) + 70px)' }}>
+        <div className="world-wrap">
           <div className="plan-toolbar" style={{ paddingTop: 0 }}>
             <Press className={`chip ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>Semua grup</Press>
             {gl.map(g => <Press key={g.gid} className={`chip ${filter === g.gid ? 'on' : ''}`} onClick={() => setFilter(g.gid)}><span style={{ width: 9, height: 9, borderRadius: 5, background: g.color }} />{g.name}</Press>)}
           </div>
-          <div style={{ flex: 1, position: 'relative', display: 'flex', marginBottom: 'calc(var(--tabbar) + var(--bottom) + 20px)', borderRadius: 22, overflow: 'hidden', marginLeft: 12, marginRight: 12, border: '1px solid var(--line)' }}>
+          <div className="world-map-box">
             <MapView people={people} onSelect={p => openSheet(MemberSheet, { gid: p.gid, uid: p.uid })} fitKey={filter} />
             <div className="map-panel" style={{ display: 'flex', gap: 8, overflowX: 'auto' }}>
               {people.filter(p => p.card.loc).map(p => (

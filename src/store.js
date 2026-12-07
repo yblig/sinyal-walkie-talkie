@@ -17,7 +17,8 @@ export const DEFAULT_SETTINGS = {
   notif: true,
   sfx: true,
   haptics: true,
-  beeps: true
+  beeps: true,
+  stride: 0.68
 };
 
 const PERSIST = ['profile', 'identity', 'groups', 'members', 'messages', 'settings', 'contacts', 'invites', 'plans', 'myRoom', 'onboarded'];

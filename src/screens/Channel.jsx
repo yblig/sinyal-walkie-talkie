@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3 } from 'lucide-react';
+import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2 } from 'lucide-react';
 import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
 import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn } from '../components/ui.jsx';
 import { openInvite, MemberSheet, LcdBadge } from '../components/sheets.jsx';
@@ -8,10 +8,10 @@ import PTT from '../components/PTT.jsx';
 import MapView from '../components/MapView.jsx';
 import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
 import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
-import { setActiveGroup, sendPing, leaveGroup, renameGroup, frequency, channelNumber } from '../service.js';
+import { setActiveGroup, sendPing, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
 import { distM, fmtDist, timeAgo } from '../lib/location.js';
 import { randId } from '../lib/crypto.js';
-import { wifiAvailable } from '../lib/rooms.js';
+import { wifiAvailable, teachCurrent, resetHistory, ROOM_TYPES } from '../lib/rooms.js';
 import { nav } from '../nav.js';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 
@@ -64,7 +64,7 @@ function RadioTab({ gid }) {
   useEffect(() => () => releaseMicSoon(15000), []);
   let lastDay = '';
   return (
-    <>
+    <div className="radio-layout">
       <div className="scroll" ref={scroller}>
         {msgs.length ? (
           <div className="feed">
@@ -105,7 +105,7 @@ function RadioTab({ gid }) {
           <span className="led">{frequency(gid)}</span>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -195,21 +195,100 @@ function RoomPickSheet({ close }) {
   );
 }
 
+async function teachRoom(plan, room) {
+  try {
+    const smp = await teachCurrent();
+    await addRoomSamples(plan.id, room.id, [smp]);
+  } catch (e) {
+    if (wifiAvailable()) { sfx('error'); toast('Wi-Fi nggak kebaca. Nyalain Wi-Fi & Lokasi ya', 'err', 3200); return false; }
+  }
+  resetHistory();
+  set({ myRoom: { ...S().myRoom, detected: { planId: plan.id, roomId: room.id, name: room.name, type: room.type, conf: 1, ts: Date.now() }, guess: null } });
+  sfx('success'); buzz('success');
+  return true;
+}
+
+function TeachSheet({ plan, close, title = 'Kamu lagi di ruangan mana?' }) {
+  const [busy, setBusy] = useState(null);
+  return (
+    <>
+      <h3>{title}</h3>
+      <p className="muted" style={{ fontSize: 14, marginBottom: 14 }}>Tap ruangan tempat kamu berdiri sekarang. Sinyal bakal inget dan makin pinter nebak.</p>
+      <div className="sheet-body">
+        <div className="room-tiles">
+          {plan.rooms.map(r => {
+            const t = ROOM_TYPES[r.type] || ROOM_TYPES.lain;
+            return (
+              <Press key={r.id} className="room-tile" style={{ '--c': t.color }} onClick={async () => {
+                setBusy(r.id);
+                const ok = await teachRoom(plan, r);
+                setBusy(null);
+                if (ok) { toast(`Oke, kamu di ${r.name}. Sinyal makin pinter!`, 'ok'); close(); }
+              }}>
+                {busy === r.id ? <Loader2 size={28} className="spin" /> : <RoomIcon type={r.type} size={30} />}
+                <span>{r.name}</span>
+              </Press>
+            );
+          })}
+        </div>
+        <div style={{ height: 12 }} />
+      </div>
+    </>
+  );
+}
+
+function HereCard({ plan }) {
+  const myRoomState = useStore(s => s.myRoom);
+  const roomDetect = useStore(s => s.settings.roomDetect);
+  const myRoom = myCurrentRoom();
+  const inPlan = myRoom && myRoom.planId === plan.id ? plan.rooms.find(r => r.id === myRoom.roomId) : null;
+  const guess = myRoomState.guess && myRoomState.guess.planId === plan.id ? plan.rooms.find(r => r.id === myRoomState.guess.roomId) : null;
+  if (!roomDetect) return <div className="here-card"><div className="muted" style={{ fontSize: 13.5 }}>Deteksi ruangan lagi mati (Profil → Deteksi ruangan).</div></div>;
+  if (!plan.rooms.length) return null;
+  if (inPlan || guess) {
+    const r = inPlan || guess;
+    return (
+      <div className="here-card">
+        <div className="here-row">
+          <div className="row-ico" style={{ background: 'var(--primary-soft)' }}><RoomIcon type={r.type} size={20} /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>{inPlan ? (myRoomState.mode === 'manual' ? 'KAMU DI (MANUAL)' : 'KAMU DI') : 'MUNGKIN KAMU DI'}</div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>{r.name}{guess && !inPlan ? '?' : ''}</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn secondary sm" style={{ flex: 1, height: 44 }} onClick={async () => { tapFx(); if (await teachRoom(plan, r)) toast('Sip, makasih!', 'ok'); }}><Check size={17} /> Bener</button>
+          <button className="btn secondary sm" style={{ flex: 1, height: 44 }} onClick={() => { tapFx(); openSheet(TeachSheet, { plan, title: 'Terus kamu di mana?' }); }}><X size={17} /> Bukan</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="here-card">
+      <div style={{ fontWeight: 700, fontSize: 15 }}>Kamu lagi di ruangan mana?</div>
+      <div className="here-chips">
+        {plan.rooms.slice(0, 8).map(r => (
+          <Press key={r.id} className="chip" onClick={async () => { if (await teachRoom(plan, r)) toast(`Oke, kamu di ${r.name}`, 'ok'); }}><RoomIcon type={r.type} size={16} /> {r.name}</Press>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PlanTab({ gid }) {
   const plans = useShallow2(s => Object.values(s.plans).filter(p => p.gid === gid).sort((a, b) => a.name.localeCompare(b.name)));
   const people = usePeople(gid);
-  const myRoomState = useStore(s => s.myRoom);
-  const roomDetect = useStore(s => s.settings.roomDetect);
   const [pid, setPid] = useState(null);
   const plan = plans.find(p => p.id === pid) || plans[0];
-  const myRoom = myCurrentRoom();
-  void myRoomState;
-  const newPlan = () => { tapFx(); nav.push('plan', { planId: randId(6), gid }); };
-  if (!plan) return (
+  const wizard = (planId) => { tapFx(); nav.push('wizard', { gid, planId }); };
+  if (!plan || !plan.rooms.length) return (
     <div className="scroll">
-      <Empty art={<HouseArt size={170} />} title="Belum ada denah"
-        text="Gambar denah rumah atau kantor kamu (pakai ukuran meter), terus rekam sinyal Wi-Fi tiap ruangan. Habis itu tim bisa lihat siapa di ruangan mana."
-        action={<button className="btn primary" onClick={newPlan}><Plus size={18} /> Buat denah</button>} />
+      <Empty art={<HouseArt size={170} />} title="Daftarin ruangan rumahmu"
+        text="Nggak perlu gambar. Pilih ruangan, jalan dari pojok ke pojok, Sinyal ngukur sendiri dan inget sinyal Wi-Fi-nya. Habis itu tim bisa lihat kamu lagi di ruangan mana."
+        action={<div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 320 }}>
+          <button className="btn primary block wiz-big" onClick={() => wizard(plan?.id)}><Footprints size={20} /> Daftarin ruangan</button>
+          <button className="btn ghost block" onClick={() => { tapFx(); nav.push('plan', { planId: plan?.id || randId(6), gid }); }}><Pencil size={16} /> Atau gambar denah manual</button>
+        </div>} />
     </div>
   );
   const ppl = people.map(p => ({ uid: p.uid, name: p.card.name, color: p.card.color, online: p.online, talking: p.talking, roomId: p.card.room?.planId === plan.id ? p.card.room.roomId : null }));
@@ -218,22 +297,16 @@ function PlanTab({ gid }) {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div className="plan-toolbar">
         {plans.map(p => <Press key={p.id} className={`chip ${p.id === plan.id ? 'on' : ''}`} onClick={() => setPid(p.id)}>{p.name}</Press>)}
-        <Press className="chip" onClick={newPlan}><Plus size={15} /> Denah baru</Press>
+        <Press className="chip" onClick={() => wizard(plan.id)}><Plus size={15} /> Ruangan</Press>
+        <Press className="chip" onClick={() => nav.push('plan', { planId: plan.id, gid })}><Pencil size={14} /> Atur denah</Press>
       </div>
-      <PlanCanvas plan={plan} people={ppl} onSelect={() => {}} />
-      <div style={{ padding: '12px 14px calc(var(--bottom) + 14px)', display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)', borderTop: '1px solid var(--line2)' }}>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <Press className="card" style={{ flex: 1, padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center', textAlign: 'left', background: 'var(--surface2)' }} onClick={() => openSheet(RoomPickSheet)}>
-            <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>{myRoom ? <RoomIcon type={myRoom.type} size={18} color="var(--primary)" /> : <DoorOpen size={18} />}</div>
-            <div style={{ minWidth: 0 }}>
-              <div className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>KAMU DI</div>
-              <div style={{ fontWeight: 700, fontSize: 14.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{!roomDetect ? 'Deteksi mati' : myRoom ? myRoom.name : 'Belum kedeteksi'}</div>
-            </div>
-          </Press>
-          <button className="btn secondary" style={{ height: 'auto' }} onClick={() => { tapFx(); nav.push('plan', { planId: plan.id, gid }); }}><Pencil size={17} /> Edit</button>
-        </div>
-        <div className="muted" style={{ fontSize: 12.5 }}>
-          {inside.length ? inside.map(p => `${p.name} di ${plan.rooms.find(r => r.id === p.roomId)?.name}`).join(' · ') : 'Belum ada yang kedeteksi di denah ini.'}
+      <div className="plan-layout">
+        <PlanCanvas plan={plan} people={ppl} onSelect={() => {}} />
+        <div className="plan-info">
+          <HereCard plan={plan} />
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            {inside.length ? inside.map(p => `${p.name} di ${plan.rooms.find(r => r.id === p.roomId)?.name}`).join(' · ') : 'Belum ada yang kedeteksi di denah ini.'}
+          </div>
         </div>
       </div>
     </div>

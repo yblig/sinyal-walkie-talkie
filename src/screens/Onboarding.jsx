@@ -64,12 +64,16 @@ export default function Onboarding() {
           style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           {step < 3 && (
             <>
-              <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
-                <motion.div animate={{ y: [0, -8, 0] }} transition={{ repeat: Infinity, duration: 3.2, ease: 'easeInOut' }}>{SLIDES[step].art}</motion.div>
+              <div className="ob-slide">
+                <div className="ob-art">
+                  <motion.div animate={{ y: [0, -8, 0] }} transition={{ repeat: Infinity, duration: 3.2, ease: 'easeInOut' }}>{SLIDES[step].art}</motion.div>
+                </div>
+                <div className="ob-text">
+                  <h1>{SLIDES[step].title}</h1>
+                  <p className="lead">{SLIDES[step].text}</p>
+                </div>
               </div>
-              <h1>{SLIDES[step].title}</h1>
-              <p className="lead">{SLIDES[step].text}</p>
-              <div style={{ height: 28 }} />
+              <div style={{ height: 22 }} />
               <div className="dots">{SLIDES.map((_, i) => <i key={i} className={i === step ? 'on' : ''} />)}</div>
               <div style={{ height: 20 }} />
               <button className="btn primary block" onClick={next}>{step === 2 ? 'Mulai' : 'Lanjut'} <ChevronRight size={18} /></button>
