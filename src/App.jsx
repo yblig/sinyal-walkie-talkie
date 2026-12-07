@@ -24,6 +24,8 @@ import Profile from './screens/Profile.jsx';
 import PlanEditor from './screens/PlanEditor.jsx';
 import RoomWizard from './screens/RoomWizard.jsx';
 import InviteWatcher from './screens/InviteWatcher.jsx';
+import { SosOverlay, AlertOverlay, RollcallBanner } from './components/Safety.jsx';
+import { initShake } from './lib/shake.js';
 
 
 const SCREENS = { channel: Channel, plan: PlanEditor, wizard: RoomWizard };
@@ -36,6 +38,12 @@ const TABS = [
 
 function useTheme() {
   const theme = useStore(s => s.settings.theme);
+  const textSize = useStore(s => s.settings.textSize || 1);
+  const simple = useStore(s => s.settings.simple);
+  useEffect(() => {
+    document.documentElement.style.setProperty('--zoom', String(textSize));
+    document.documentElement.classList.toggle('simple', !!simple);
+  }, [textSize, simple]);
   useEffect(() => {
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -76,6 +84,7 @@ function Main() {
     startLocation();
     startRoomLoop();
     initBattery();
+    initShake();
     const code = takePendingJoin();
     if (code) setTimeout(() => openSheet(JoinGroupSheet, { initial: code, auto: true }), 600);
     const offBack = native.onBack(() => {
@@ -125,6 +134,9 @@ function Main() {
         })}
       </AnimatePresence>
       <InviteWatcher />
+      <RollcallBanner />
+      <SosOverlay />
+      <AlertOverlay />
     </div>
   );
 }

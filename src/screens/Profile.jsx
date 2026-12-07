@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { BatteryCharging, Smartphone, Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
+import { Accessibility, Type, KeyRound, MoonStar, Megaphone, Waves, Gauge, Vibrate as VibrateIco, BatteryCharging, Smartphone, Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
 import { useStore, S, set, setSetting, toast, DEFAULT_SETTINGS } from '../store.js';
 import { Avatar, Toggle, openSheet, confirmDialog, Press, Conn, Logo } from '../components/ui.jsx';
 import { EditProfileSheet } from '../components/sheets.jsx';
+import { BackupSheet } from '../components/Backup.jsx';
+import { speak } from '../service.js';
 import { BROKERS } from '../lib/net.js';
 import { prettyPhone, isWeb, APP_URL, WEB_URL, openExternal, shareText } from '../lib/device.js';
 import { restartLocation, stopLocation, startLocation } from '../lib/location.js';
@@ -109,6 +111,7 @@ export default function Profile() {
             <Avatar name={me.name} color={me.color} size={64} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <b style={{ fontFamily: 'var(--display)', fontSize: 20 }}>{me.name}</b>
+              {me.status && <div style={{ fontSize: 13, fontWeight: 600 }}>💬 {me.status}</div>}
               <div className="muted" style={{ fontSize: 13.5 }}>{me.phone ? prettyPhone(me.phone) : 'Nomor belum diisi'}</div>
               <div className="muted" style={{ fontSize: 12.5 }}>{groups} grup</div>
             </div>
@@ -121,7 +124,15 @@ export default function Profile() {
               title="Bagikan lokasi ke grup" sub={st.shareLocation ? (locStatus === 'denied' ? 'Izin lokasi ditolak' : myLoc ? `Aktif · akurasi ±${Math.round(myLoc.acc)} m` : 'Nyari sinyal GPS…') : 'Mode hantu, lokasi disembunyikan'}
               right={<Toggle on={st.shareLocation} onChange={toggle('shareLocation', v => { v ? startLocation() : stopLocation(); setTimeout(() => Object.keys(S().groups).forEach(publishMember), 100); })} />} />
             <Row icon={Crosshair} title="Akurasi tinggi" sub="GPS + Wi-Fi + sensor, paling presisi (lebih boros baterai)" right={<Toggle on={st.highAccuracy} onChange={toggle('highAccuracy', () => restartLocation())} />} />
+            <Row icon={VibrateIco} title="Goyang HP buat SOS" sub="Goyang keras 3x → hitung mundur SOS" right={<Toggle on={st.shakeSos} onChange={toggle('shakeSos')} />} />
             <Row icon={DoorOpen} title="Deteksi ruangan" sub="Tebak ruangan dari sinyal Wi-Fi denah kamu" right={<Toggle on={st.roomDetect} onChange={toggle('roomDetect', v => (v ? startRoomLoop() : stopRoomLoop()))} />} />
+          </div>
+
+          <div className="section-title">Tampilan</div>
+          <div className="list">
+            <Row icon={Accessibility} color="var(--primary)" bg="var(--primary-soft)" title="Mode Simpel" sub="Tombol & tulisan gede, menu lebih sedikit. Cocok buat orang tua." right={<Toggle on={st.simple} onChange={toggle('simple', v => { if (v && st.textSize < 1.2) setSetting('textSize', 1.2); if (!v) setSetting('textSize', 1); })} />} />
+            <Row icon={Type} title="Ukuran teks" sub={{ 1: 'Normal', 1.12: 'Besar', 1.2: 'Lebih besar', 1.3: 'Sangat besar' }[st.textSize] || 'Normal'} right={<ChevronRight size={18} className="muted" />}
+              onClick={() => openSheet(ChoiceSheet, { title: 'Ukuran teks', value: st.textSize, onPick: v => setSetting('textSize', v), options: [{ id: 1, label: 'Normal' }, { id: 1.12, label: 'Besar' }, { id: 1.2, label: 'Lebih besar' }, { id: 1.3, label: 'Sangat besar' }] })} />
           </div>
 
           <div className="section-title">Latar belakang</div>
@@ -139,6 +150,13 @@ export default function Profile() {
               onClick={() => openSheet(ChoiceSheet, { title: 'Mode tombol PTT', value: st.pttMode, onPick: v => setSetting('pttMode', v), options: [{ id: 'hold', label: 'Tahan buat ngomong', sub: 'Kayak walkie-talkie asli' }, { id: 'tap', label: 'Ketuk mulai / ketuk kirim', sub: 'Enak buat ngomong panjang' }] })} />
             <Row icon={Play} title="Putar otomatis" sub="Pesan masuk langsung bunyi" right={<Toggle on={st.autoplay} onChange={toggle('autoplay')} />} />
             <Row icon={Radio} title="Bunyi radio" sub="Squelch, beep PTT & roger" right={<Toggle on={st.beeps} onChange={toggle('beeps')} />} />
+            <Row icon={Waves} title="Efek suara radio" sub="Suara pesan kayak HT beneran" right={<Toggle on={st.radioFx} onChange={toggle('radioFx')} />} />
+            <Row icon={Gauge} title="Kecepatan putar" sub={`${st.speed || 1}x`} right={<ChevronRight size={18} className="muted" />}
+              onClick={() => openSheet(ChoiceSheet, { title: 'Kecepatan putar', value: st.speed || 1, onPick: v => setSetting('speed', v), options: [{ id: 1, label: '1x normal' }, { id: 1.5, label: '1.5x' }, { id: 2, label: '2x cepat' }] })} />
+            <Row icon={Megaphone} title="Sebut nama pengirim" sub="“Dari Mama” dibacain sebelum pesan suara" right={<Toggle on={st.announce} onChange={toggle('announce', v => v && speak('Dari Sinyal'))} />} />
+            <Row icon={Megaphone} title="Bacain chat" sub="Pesan ketik dibacain pakai suara" right={<Toggle on={st.tts} onChange={toggle('tts', v => v && speak('Pesan bakal dibacain'))} />} />
+            <Row icon={MoonStar} title="Jam tenang" sub={st.quiet ? `${String(st.quietFrom).padStart(2, '0')}.00–${String(st.quietTo).padStart(2, '0')}.00 · nggak bunyi (SOS tetap bunyi)` : 'Mati'} right={<ChevronRight size={18} className="muted" />}
+              onClick={() => openSheet(ChoiceSheet, { title: 'Jam tenang', value: st.quiet ? `${st.quietFrom}-${st.quietTo}` : 'off', onPick: v => { if (v === 'off') setSetting('quiet', false); else { const [a, b] = v.split('-').map(Number); setSetting('quiet', true); setSetting('quietFrom', a); setSetting('quietTo', b); } }, options: [{ id: 'off', label: 'Mati' }, { id: '21-6', label: '21.00 – 06.00' }, { id: '22-6', label: '22.00 – 06.00' }, { id: '23-5', label: '23.00 – 05.00' }, { id: '0-7', label: '00.00 – 07.00' }] })} />
           </div>
 
           <div className="section-title">Umum</div>
@@ -155,6 +173,7 @@ export default function Profile() {
           <div className="list">
             {isWeb ? <Row icon={Download} title="Download APK Android" sub="Versi aplikasi: kontak & deteksi Wi-Fi ruangan" right={<ChevronRight size={18} className="muted" />} onClick={() => openExternal(APP_URL)} />
               : <Row icon={Globe} title="Versi web (iPhone & laptop)" sub={WEB_URL.replace('https://', '')} right={<ChevronRight size={18} className="muted" />} onClick={() => shareText(`Sinyal versi web (iPhone/laptop): ${WEB_URL}`)} />}
+            <Row icon={KeyRound} title="Kode cadangan" sub="Pindah HP tanpa kehilangan grup" right={<ChevronRight size={18} className="muted" />} onClick={() => openSheet(BackupSheet)} />
             <Row icon={ShieldCheck} color="var(--green)" bg="var(--green-soft)" title="Keamanan & privasi" right={<ChevronRight size={18} className="muted" />} onClick={() => openSheet(SecuritySheet)} />
             <Row icon={Wifi} title="Soal akurasi lokasi" sub="GPS HP akurat 3–10 m di luar. Di dalam rumah pakai Denah + Wi-Fi." />
             <Row icon={Trash2} color="var(--danger)" bg="var(--danger-soft)" title={<span style={{ color: 'var(--danger)' }}>Hapus semua data</span>} onClick={reset} />

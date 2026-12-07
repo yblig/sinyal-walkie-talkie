@@ -136,3 +136,21 @@ export function timeAgo(ts) {
   if (s < 86400) return `${Math.round(s / 3600)} jam lalu`;
   return `${Math.round(s / 86400)} hari lalu`;
 }
+
+export function moveLabel(loc) {
+  if (!loc || loc.speed == null || Date.now() - loc.ts > 5 * 60000) return null;
+  const v = loc.speed;
+  if (v < 0.6) return { t: 'Diam', i: '🧍' };
+  if (v < 2.3) return { t: 'Jalan kaki', i: '🚶' };
+  if (v < 6) return { t: 'Lari / sepeda', i: '🚴' };
+  return { t: `Naik kendaraan · ${Math.round(v * 3.6)} km/j`, i: '🚗' };
+}
+export function bearing(a, b) {
+  const r = Math.PI / 180;
+  const y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+export function shareLocationText(name, loc) {
+  return `Lokasi ${name}: ${loc.lat.toFixed(6)}, ${loc.lng.toFixed(6)} (±${Math.round(loc.acc)} m)\nhttps://maps.google.com/?q=${loc.lat.toFixed(6)},${loc.lng.toFixed(6)}`;
+}

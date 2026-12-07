@@ -1,8 +1,9 @@
+import { Capacitor } from '@capacitor/core';
 // Sinyal protocol: groups, members, voice messages, floor plans, directory, invites.
 import { net, BROKERS, PREFIX as P } from './lib/net.js';
 import * as C from './lib/crypto.js';
 import { S, set, toast, patchGroup, setMember, addMessage, patchMessage, myCurrentRoom, useStore } from './store.js';
-import { voiceStore, player } from './lib/voice.js';
+import { voiceStore, player, setPlayHooks } from './lib/voice.js';
 import { sfx, buzz } from './lib/sfx.js';
 import { notify } from './lib/device.js';
 import { distM, onLocation, getTrail } from './lib/location.js';
@@ -53,6 +54,7 @@ export async function startServices() {
   const me = S().profile;
   if (!me || started) return;
   started = true;
+  setPlayHooks(item => { const m = (S().messages[item.gid] || []).find(x => x.id === item.id); markHeard(item.gid, m); }, item => speak(`Dari ${item.name}`));
   net.onStatus(s => set({ conn: s }));
   net.onConnect(() => {
     net.publish(T.pres(me.uid), C.json.enc({ online: true, ts: Date.now() }), { retain: true });
@@ -81,7 +83,7 @@ export async function startServices() {
   let lastRoom = null;
   useRoomWatch(r => { const id = r ? r.roomId + r.planId : null; if (id !== lastRoom) { lastRoom = id; pushAllMembers(); } });
   let lastBat = null;
-  useBatteryWatch(b => { if (b && Math.abs((lastBat ?? -99) - b.level) >= 5) { lastBat = b.level; pushAllMembers(); } });
+  useBatteryWatch(b => { checkBattery(b); if (b && Math.abs((lastBat ?? -99) - b.level) >= 5) { lastBat = b.level; pushAllMembers(); } });
 }
 
 function useRoomWatch(fn) {
@@ -204,10 +206,10 @@ export async function publishMeta(gid) {
   const g = S().groups[gid], k = await gkey(gid);
   if (!g || !k) return;
   if (g.unknown) return; // we never learnt the real name yet
-  const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, ts: Date.now() });
+  const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, places: g.places || [], meet: g.meet || null, ts: Date.now() });
   const ok = await net.publish(T.meta(gid), body, { retain: true });
   if (ok && S().groups[gid] && !S().groups[gid].synced) patchGroup(gid, { synced: true });
-  const sig = g.name + '|' + g.color;
+  const sig = g.name + '|' + g.color + '|' + JSON.stringify(g.places || []) + '|' + JSON.stringify(g.meet || null);
   if (S().groups[gid]?.cloudMeta !== sig && await cloudPut(`g/${gid}/meta`, body)) patchGroup(gid, { cloudMeta: sig });
   return ok;
 }
@@ -261,7 +263,12 @@ export async function leaveGroup(gid) {
 
 function applyMeta(gid, m) {
   const g = S().groups[gid];
-  if (g && (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color)) patchGroup(gid, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
+  if (!g) return;
+  const patch = {};
+  if (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color) Object.assign(patch, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
+  if (m.places && JSON.stringify(m.places) !== JSON.stringify(g.places || [])) patch.places = m.places;
+  if (m.meet !== undefined && (!g.meet || !m.meet || (m.meet.ts || 0) >= (g.meet.ts || 0)) && JSON.stringify(m.meet) !== JSON.stringify(g.meet || null)) patch.meet = m.meet;
+  if (Object.keys(patch).length) patchGroup(gid, patch);
 }
 function onMeta(gid, payload) {
   if (!payload?.length) return;
@@ -276,6 +283,7 @@ export function myCard() {
   return {
     uid: me.uid, name: me.name, color: me.color, phoneHash: me.phoneHash, phone: me.phone || null, ts: Date.now(),
     trail: st.shareLocation ? getTrail(40) : [],
+    status: me.status || null,
     share: st.shareLocation,
     loc: loc ? { lat: +loc.lat.toFixed(7), lng: +loc.lng.toFixed(7), acc: loc.acc, ts: loc.ts, heading: loc.heading, speed: loc.speed } : null,
     room: room ? { planId: room.planId, roomId: room.roomId, name: room.name, type: room.type, conf: room.conf ?? 1, manual: S().myRoom.mode === 'manual', ts: room.ts || Date.now() } : null,
@@ -289,6 +297,7 @@ export async function publishMember(gid) {
   const card = myCard();
   const prev = S().members[gid]?.[me.uid];
   setMember(gid, me.uid, { ...card, joinedAt: prev?.joinedAt || Date.now() });
+  checkFences(gid, card);
   const body = await C.seal(k, { ...card, joinedAt: prev?.joinedAt || Date.now() });
   net.publish(T.mem(gid, me.uid), body, { retain: true });
 }
@@ -309,6 +318,7 @@ async function onMember(gid, uid, payload) {
   if (!card || card.uid !== uid) return;
   const isNew = !S().members[gid]?.[uid];
   setMember(gid, uid, card);
+  checkFences(gid, card);
   watchPres(uid);
   if (isNew && Date.now() > (syncUntil.get(gid) || 0)) {
     sfx('join'); buzz('light');
@@ -347,14 +357,84 @@ export async function sendVoice(gid, { blob, dur, peaks, mime }) {
   return ok;
 }
 
-export async function sendPing(gid, kind = 'ping') {
-  const me = S().profile, k = await gkey(gid);
-  const id = `${Date.now().toString(36)}${C.randId(3)}`;
-  const msg = { id, from: me.uid, name: me.name, color: me.color, type: kind, ts: Date.now() };
-  addMessage(gid, { ...msg, mine: true, heard: true });
-  patchGroup(gid, { lastTs: msg.ts, lastText: kind === 'sos' ? 'Kamu: SOS!' : 'Kamu: panggil semua' });
-  await net.publish(T.msg(gid, id), await C.seal(k, msg), { retain: true });
+const EVENT = new Set(['react', 'heard', 'unsend', 'rollans']);
+export function msgLabel(m) {
+  switch (m.type) {
+    case 'voice': return `pesan suara ${Math.round(m.dur || 0)} dtk`;
+    case 'sos': return 'SOS!';
+    case 'ping': return 'manggil semua';
+    case 'text': case 'status': return m.text;
+    case 'checkin': return `check-in${m.place ? ' di ' + m.place : ''}`;
+    case 'rollcall': return 'absen: semua aman?';
+    case 'battery': return `baterai tinggal ${m.level}%`;
+    case 'meet': return m.clear ? 'hapus titik kumpul' : `titik kumpul: ${m.label || 'di peta'}`;
+    default: return 'pesan';
+  }
 }
+
+// Send any small message (text, status, check-in, events…) to a group.
+export async function sendMsg(gid, type, extra = {}) {
+  const me = S().profile, k = await gkey(gid);
+  if (!k) return false;
+  const id = `${Date.now().toString(36)}${C.randId(3)}`;
+  const msg = { id, from: me.uid, name: me.name, color: me.color, type, ts: Date.now(), ...extra };
+  if (EVENT.has(type)) applyEvent(gid, msg);
+  else {
+    addMessage(gid, { ...msg, mine: true, heard: true, status: 'sending' });
+    patchGroup(gid, { lastTs: msg.ts, lastText: `Kamu: ${msgLabel(msg)}` });
+  }
+  const ok = await net.publish(T.msg(gid, id), await C.seal(k, msg), { retain: true });
+  if (!EVENT.has(type)) patchMessage(gid, id, { status: ok ? 'sent' : 'failed' });
+  return ok;
+}
+export const sendPing = (gid, kind = 'ping') => sendMsg(gid, kind, kind === 'sos' && S().myLoc ? { loc: { lat: S().myLoc.lat, lng: S().myLoc.lng, acc: S().myLoc.acc } } : {});
+
+// reactions, read receipts, unsend, roll-call answers modify an existing message
+const pendingEv = new Map();
+function applyEvent(gid, ev) {
+  const list = S().messages[gid] || [];
+  const t = list.find(x => x.id === ev.target);
+  if (!t) { pendingEv.set(gid, [...(pendingEv.get(gid) || []), ev].slice(-200)); return; }
+  if (ev.type === 'unsend') {
+    if (t.from !== ev.from) return;
+    set({ messages: { ...S().messages, [gid]: list.filter(x => x.id !== ev.target) } });
+    voiceStore.del(ev.target);
+    if (S().playing?.id === ev.target) player.stop();
+    return;
+  }
+  if (ev.type === 'react') patchMessage(gid, t.id, { reacts: { ...(t.reacts || {}), [ev.from]: ev.emoji || null } });
+  if (ev.type === 'heard' && !(t.heardBy || []).includes(ev.from)) patchMessage(gid, t.id, { heardBy: [...(t.heardBy || []), ev.from] });
+  if (ev.type === 'rollans') patchMessage(gid, t.id, { answers: { ...(t.answers || {}), [ev.from]: { ok: ev.ok, name: ev.name, ts: ev.ts } } });
+}
+function flushPending(gid, id) {
+  const p = pendingEv.get(gid);
+  if (!p) return;
+  const mine = p.filter(e => e.target === id);
+  if (!mine.length) return;
+  pendingEv.set(gid, p.filter(e => e.target !== id));
+  mine.forEach(e => applyEvent(gid, e));
+}
+export async function unsendMsg(gid, id) {
+  const m = (S().messages[gid] || []).find(x => x.id === id);
+  await sendMsg(gid, 'unsend', { target: id });
+  net.clear(T.msg(gid, id));
+  for (let i = 0; i < (m?.parts || 0); i++) net.clear(T.part(gid, id, i));
+}
+export const reactMsg = (gid, id, emoji) => sendMsg(gid, 'react', { target: id, emoji });
+export function markHeard(gid, m) {
+  if (!m || m.mine || m.heardSent) return;
+  patchMessage(gid, m.id, { heardSent: true });
+  sendMsg(gid, 'heard', { target: m.id });
+}
+
+function quietNow() {
+  const st = S().settings;
+  if (!st.quiet) return false;
+  const h = new Date().getHours() + new Date().getMinutes() / 60;
+  const a = st.quietFrom ?? 22, b = st.quietTo ?? 6;
+  return a < b ? h >= a && h < b : h >= a || h < b;
+}
+export const isQuiet = quietNow;
 
 const partBuf = new Map();   // id -> { parts: [], n, header, packet, topic }
 async function onPart(gid, topic, payload, packet) {
@@ -398,25 +478,86 @@ async function onMsg(gid, topic, payload, packet) {
 }
 
 async function handleMsg(gid, topic, m, packet) {
+  if (EVENT.has(m.type)) { if (m.from !== S().profile.uid) applyEvent(gid, m); return; }
   if (S().messages[gid]?.some(x => x.id === m.id)) return;
   const mine = m.from === S().profile.uid;
   const { audio, parts: _parts, ...meta } = m;
   if (m.type === 'voice' && audio) await voiceStore.put(m.id, C.b64ToBlob(audio, m.mime));
   const fresh = !packet?.retain || Date.now() - m.ts < 90000;
   const added = addMessage(gid, { ...meta, mine, heard: mine || !fresh ? mine : false });
+  if (added) flushPending(gid, m.id);
   if (!added || mine) return;
   const g = S().groups[gid];
-  const label = m.type === 'voice' ? `pesan suara ${Math.round(m.dur)} dtk` : m.type === 'sos' ? 'SOS!' : 'manggil semua';
-  patchGroup(gid, { lastTs: m.ts, lastText: `${m.name}: ${label}`, unread: activeGid === gid ? 0 : (g?.unread || 0) + 1 });
+  if (m.type === 'meet') applyMeetMsg(gid, m);
+  patchGroup(gid, { lastTs: m.ts, lastText: `${m.name}: ${msgLabel(m)}`, unread: activeGid === gid ? 0 : (g?.unread || 0) + 1 });
   if (!fresh) return;
-  if (m.type === 'voice') {
-    if (S().settings.autoplay && !S().tx) player.enqueue({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur });
-    else { sfx('incoming'); buzz('light'); }
-  } else {
-    sfx('ping'); buzz(m.type === 'sos' ? 'heavy' : 'medium');
-    toast(m.type === 'sos' ? `SOS dari ${m.name} (${g?.name})` : `${m.name} manggil semua di ${g?.name}`, m.type === 'sos' ? 'danger' : 'info', 4000);
+  const muted = g?.muted || quietNow();
+  if (m.type === 'sos') {
+    set({ alert: { gid, m } });
+    buzz('heavy');
+  } else if (m.type === 'voice') {
+    if (S().settings.autoplay && !S().tx && !muted) player.enqueue({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur });
+    else if (!muted) { sfx('incoming'); buzz('light'); }
+  } else if (!muted) {
+    sfx(m.type === 'ping' || m.type === 'rollcall' ? 'ping' : 'incoming'); buzz(m.type === 'ping' ? 'medium' : 'light');
+    if ((m.type === 'text' || m.type === 'status') && S().settings.tts) speak(`${m.name}: ${m.text}`);
+    if (m.type === 'ping') toast(`${m.name} manggil semua di ${g?.name}`, 'info', 4000);
   }
-  if (document.hidden) notify(`${m.name} · ${g?.name || 'Sinyal'}`, m.type === 'voice' ? `Pesan suara (${Math.round(m.dur)} dtk)` : m.type === 'sos' ? 'SOS! Butuh bantuan' : 'Manggil semua anggota');
+  if (m.type === 'rollcall') set({ rollcall: { gid, id: m.id, name: m.name } });
+  if (document.hidden && (!g?.muted || m.type === 'sos')) notify(`${m.name} · ${g?.name || 'Sinyal'}`, m.type === 'sos' ? 'SOS! Butuh bantuan' : m.type === 'voice' ? `Pesan suara (${Math.round(m.dur)} dtk)` : msgLabel(m));
+}
+
+// ---- places (geofences) & meeting point live in group meta
+export async function savePlaces(gid, places) { patchGroup(gid, { places }); await publishMeta(gid); }
+export async function setMeet(gid, meet) {
+  patchGroup(gid, { meet: meet ? { ...meet, by: S().profile.uid, name: S().profile.name, ts: Date.now() } : null });
+  publishMeta(gid);
+  sendMsg(gid, 'meet', meet ? { lat: meet.lat, lng: meet.lng, label: meet.label } : { clear: true });
+}
+function applyMeetMsg(gid, m) {
+  const g = S().groups[gid];
+  if (!g || (g.meet && g.meet.ts > m.ts)) return;
+  patchGroup(gid, { meet: m.clear ? null : { lat: m.lat, lng: m.lng, label: m.label, by: m.from, name: m.name, ts: m.ts } });
+}
+const fence = new Map(); // gid:uid:placeId -> inside
+export function checkFences(gid, card) {
+  const g = S().groups[gid];
+  if (!g?.places?.length || !card?.loc) return;
+  for (const p of g.places) {
+    const key = `${gid}:${card.uid}:${p.id}`;
+    const d = distM(card.loc, p);
+    const was = fence.get(key);
+    const inside = was ? d < p.r + 30 : d < p.r;
+    fence.set(key, inside);
+    if (was === undefined || was === inside || Date.now() - card.loc.ts > 5 * 60000) continue;
+    const me = card.uid === S().profile.uid;
+    const text = `${me ? 'Kamu' : card.name} ${inside ? 'sampai di' : 'pergi dari'} ${p.name}`;
+    addMessage(gid, { id: `geo${Date.now().toString(36)}${C.randId(2)}`, type: 'geo', text, in: inside, place: p.name, from: card.uid, name: card.name, color: card.color, ts: Date.now(), mine: false, heard: true, local: true });
+    if (!me) { if (!g.muted && !quietNow()) { sfx('join'); buzz('light'); } toast(text, 'ok', 3500); if (document.hidden) notify(g.name, text); }
+  }
+}
+
+// ---- low battery heads-up (once per 6 h)
+let lastBatAlert = 0;
+export function checkBattery(b) {
+  if (!b || b.charging || b.level > 15 || Date.now() - lastBatAlert < 6 * 3600 * 1000) return;
+  lastBatAlert = Date.now();
+  for (const gid of Object.keys(S().groups)) sendMsg(gid, 'battery', { level: b.level });
+}
+
+// ---- text-to-speech (native plugin on Android, Web Speech elsewhere)
+let ttsMod = null;
+export async function speak(text) {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      ttsMod ||= (await import('@capacitor-community/text-to-speech')).TextToSpeech;
+      await ttsMod.speak({ text, lang: 'id-ID', rate: 1.0, category: 'playback' });
+    } else if ('speechSynthesis' in window) {
+      const u = new SpeechSynthesisUtterance(text); u.lang = 'id-ID';
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+      await new Promise(r => { u.onend = r; u.onerror = r; setTimeout(r, 6000); });
+    }
+  } catch (e) { console.warn('tts', e?.message); }
 }
 
 function expireLocal() {
@@ -594,12 +735,12 @@ export async function acceptInvite(inv) {
 export function declineInvite(inv) { set({ invites: S().invites.filter(i => i.id !== inv.id) }); }
 
 // ------------------------------------------------------------------ identity
-export async function createProfile({ name, phone, color }) {
+export async function createProfile({ name, phone, color, status }) {
   const identity = S().identity || await C.newIdentity();
   const uid = S().profile?.uid || C.randId(10);
   const phoneHash = phone ? await C.phoneHash(phone) : null;
   const old = S().profile;
-  set({ identity, profile: { uid, name: name.trim(), phone, color, phoneHash } });
+  set({ identity, profile: { uid, name: name.trim(), phone, color, phoneHash, status: status ?? S().profile?.status ?? '' } });
   if (old?.phoneHash && old.phoneHash !== phoneHash) net.clear(T.dir(old.phoneHash));
   if (started) { publishDirectory(); for (const gid of Object.keys(S().groups)) { publishMember(gid); pushRosterCard(gid, true); } }
 }

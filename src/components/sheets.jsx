@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { motion } from 'framer-motion';
-import { Check, ClipboardPaste, Copy, Share2, UserPlus, Loader2, Navigation, MapPin, BatteryMedium, Clock, DoorOpen, Send, Radio, Users } from 'lucide-react';
+import { Flag, Trash2, Plus, Compass, Share2 as ShareIco, Check, ClipboardPaste, Copy, Share2, UserPlus, Loader2, Navigation, MapPin, BatteryMedium, Clock, DoorOpen, Send, Radio, Users } from 'lucide-react';
 import { useStore, S, COLORS, toast, isOnline, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
 import { Avatar, Press, openSheet } from './ui.jsx';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { inviteCode, parseInviteCode } from '../lib/crypto.js';
-import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile } from '../service.js';
+import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile, savePlaces, setMeet } from '../service.js';
 import { openSms, copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, nameFromLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
-import { distM, fmtDist, timeAgo, mapsLink, fmtCoord } from '../lib/location.js';
+import { distM, fmtDist, timeAgo, mapsLink, fmtCoord, bearing, moveLabel, shareLocationText } from '../lib/location.js';
+import { randId } from '../lib/crypto.js';
 import { nav } from '../nav.js';
 
 function ColorPick({ value, onChange }) {
@@ -196,7 +197,8 @@ export function MemberSheet({ gid, uid, close }) {
         <Avatar name={card.name} color={card.color} size={62} online={online} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <h3 style={{ marginBottom: 2 }}>{card.name}{uid === meUid ? ' (kamu)' : ''}</h3>
-          <div className="muted" style={{ fontSize: 13.5 }}>{online ? 'Online sekarang' : `Terakhir aktif ${timeAgo(card.ts)}`}</div>
+          <div className="muted" style={{ fontSize: 13.5 }}>{online ? 'Online sekarang' : `Terakhir aktif ${timeAgo(card.ts)}`}{moveLabel(card.loc) ? ` · ${moveLabel(card.loc).i} ${moveLabel(card.loc).t}` : ''}</div>
+          {card.status && <div style={{ fontSize: 13.5, marginTop: 3, fontWeight: 600 }}>💬 {card.status}</div>}
         </div>
       </div>
       <div className="stat-grid" style={{ marginBottom: 14 }}>
@@ -212,8 +214,13 @@ export function MemberSheet({ gid, uid, close }) {
           <div className="grow"><div className="t1">{card.loc ? `${card.loc.lat.toFixed(5)}, ${card.loc.lng.toFixed(5)}` : card.share === false ? 'Lokasi disembunyikan' : 'Belum ada lokasi'}</div>
             <div className="t2"><Clock size={12} />{card.loc ? `Diperbarui ${timeAgo(card.loc.ts)}` : '—'}</div></div></div>
       </div>
-      {card.loc && uid !== meUid && (
-        <button className="btn primary block" style={{ marginTop: 16 }} onClick={() => { tapFx(); openExternal(mapsLink(card.loc.lat, card.loc.lng)); }}><Navigation size={18} /> Arahkan ke {card.name}</button>
+      {card.loc && (
+        <div style={{ display: 'grid', gridTemplateColumns: uid !== meUid ? '1fr 1fr' : '1fr', gap: 10, marginTop: 16 }}>
+          {uid !== meUid && <button className="btn primary" onClick={() => { tapFx(); close(); setTimeout(() => openSheet(FinderSheet, { gid, uid }), 300); }}><Compass size={18} /> Cari arah</button>}
+          {uid !== meUid && <button className="btn secondary" onClick={() => { tapFx(); openExternal(mapsLink(card.loc.lat, card.loc.lng)); }}><Navigation size={18} /> Google Maps</button>}
+          <button className="btn secondary" style={{ gridColumn: uid !== meUid ? 'span 2' : undefined }} onClick={() => { tapFx(); shareText(shareLocationText(card.name, card.loc), 'Lokasi'); }}><ShareIco size={18} /> Bagikan lokasi</button>
+          {card.phone && uid !== meUid && <button className="btn secondary" style={{ gridColumn: 'span 2' }} onClick={() => { window.location.href = `tel:+${card.phone}`; }}>📞 Telepon {card.name}</button>}
+        </div>
       )}
     </>
   );
@@ -224,12 +231,13 @@ export function EditProfileSheet({ close }) {
   const [name, setName] = useState(p.name);
   const [phone, setPhone] = useState(phoneToLocal(p.phone));
   const [color, setColor] = useState(p.color);
+  const [status, setStatus] = useState(p.status || '');
   const [err, setErr] = useState('');
   async function save() {
     if (name.trim().length < 2) { setErr('Nama minimal 2 huruf'); sfx('error'); return; }
     const n = phone.trim() ? phoneFromLocal(phone) : '';
     if (phone.trim() && !n) { setErr('Nomor HP belum bener'); sfx('error'); return; }
-    await createProfile({ name, phone: n, color });
+    await createProfile({ name, phone: n, color, status: status.trim().slice(0, 40) });
     sfx('success'); buzz('success'); toast('Profil disimpan', 'ok'); close();
   }
   return (
@@ -239,6 +247,10 @@ export function EditProfileSheet({ close }) {
         <div style={{ display: 'grid', placeItems: 'center' }}><Avatar name={name || '?'} color={color} size={72} /></div>
         <div className="field"><label>Nama</label><input className="input" value={name} maxLength={24} onChange={e => { setName(e.target.value); setErr(''); }} /></div>
         <div className="field"><label>Nomor HP</label><div className="input-wrap"><span className="prefix">+{S().settings.countryCode}</span><input inputMode="tel" value={phone} onChange={e => { setPhone(e.target.value); setErr(''); }} /></div></div>
+        <div className="field"><label>Status (kelihatan sama grup)</label>
+          <input className="input" value={status} maxLength={40} placeholder="contoh: Lagi kerja" onChange={e => setStatus(e.target.value)} />
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>{['Lagi kerja', 'Di sekolah', 'Lagi nyetir', 'Tidur', 'Di rumah', ''].map(t => <Press key={t || 'x'} className={`chip ${status === t ? 'on' : ''}`} style={{ height: 30, fontSize: 12 }} onClick={() => setStatus(t)}>{t || 'Kosongin'}</Press>)}</div>
+        </div>
         <div className="field"><label>Warna</label><ColorPick value={color} onChange={setColor} /></div>
         {err && <div className="err">{err}</div>}
         <button className="btn primary block" onClick={save}>Simpan</button>
@@ -310,6 +322,104 @@ export function SmsLocationSheet({ gid, sos = false, close }) {
         ) : <p className="muted" style={{ fontSize: 13.5 }}>Belum ada anggota yang nomor HP-nya kesimpen. Kamu tetap bisa pilih penerima sendiri di aplikasi SMS.</p>}
         <button className={`btn ${sos ? 'danger' : 'primary'} block wiz-big`} style={{ marginTop: 14 }} disabled={!myLoc} onClick={send}><Send size={20} /> {sos ? 'Kirim SOS' : 'Buka SMS'}</button>
         <div style={{ height: 6 }} />
+      </div>
+    </>
+  );
+}
+
+// Compass that points at a group member (device heading + bearing).
+export function FinderSheet({ gid, uid, close }) {
+  const card = useStore(s => s.members[gid]?.[uid]);
+  const myLoc = useStore(s => s.myLoc);
+  const [heading, setHeading] = useState(null);
+  useEffect(() => {
+    const on = e => {
+      let h = null;
+      if (e.webkitCompassHeading != null) h = e.webkitCompassHeading;
+      else if (e.absolute && e.alpha != null) h = 360 - e.alpha;
+      if (h != null) setHeading((h + (screen.orientation?.angle || 0)) % 360);
+    };
+    const ask = async () => { try { if (typeof DeviceOrientationEvent?.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch { /* ignore */ } };
+    ask();
+    window.addEventListener('deviceorientationabsolute', on);
+    window.addEventListener('deviceorientation', on);
+    return () => { window.removeEventListener('deviceorientationabsolute', on); window.removeEventListener('deviceorientation', on); };
+  }, []);
+  if (!card) return null;
+  const ok = card.loc && myLoc;
+  const b = ok ? bearing(myLoc, card.loc) : 0;
+  const d = ok ? distM(myLoc, card.loc) : null;
+  const rot = heading == null ? b : b - heading;
+  const near = d != null && d < Math.max(8, (myLoc?.acc || 0) + (card.loc?.acc || 0));
+  return (
+    <>
+      <h3>Cari {card.name}</h3>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '10px 0 6px' }}>
+        {ok ? <>
+          <div className="compass">
+            <div className="compass-ring" style={{ transform: `rotate(${-(heading || 0)}deg)` }}><span>U</span></div>
+            <motion.div className="compass-arrow" animate={{ rotate: rot }} transition={{ type: 'spring', damping: 20, stiffness: 120 }} style={{ '--c': card.color }} />
+            <Avatar name={card.name} color={card.color} size={56} />
+          </div>
+          <b style={{ fontFamily: 'var(--display)', fontSize: 34 }}>{near ? 'Udah deket!' : fmtDist(d)}</b>
+          <div className="muted" style={{ fontSize: 13.5, textAlign: 'center' }}>{heading == null ? 'Kompas HP nggak kebaca, panah nunjuk arah dari utara.' : 'Arahin HP ikutin panah.'} Lokasi {card.name} {timeAgo(card.loc.ts)} · ±{Math.round(card.loc.acc)} m</div>
+        </> : <p className="muted">Lokasi kamu atau {card.name} belum ada.</p>}
+      </div>
+    </>
+  );
+}
+
+// Saved places with arrive/leave alerts.
+export function PlacesSheet({ gid, at, close }) {
+  const g = useStore(s => s.groups[gid]);
+  const myLoc = useStore(s => s.myLoc);
+  const [name, setName] = useState('');
+  const [r, setR] = useState(100);
+  const places = g?.places || [];
+  const point = at || myLoc;
+  async function add() {
+    if (!point || name.trim().length < 2) { sfx('error'); return; }
+    await savePlaces(gid, [...places, { id: randId(4), name: name.trim().slice(0, 24), lat: +point.lat.toFixed(6), lng: +point.lng.toFixed(6), r }]);
+    sfx('success'); toast(`${name.trim()} disimpan. Tim dapet kabar pas ada yang sampai/pergi`, 'ok', 3500); setName('');
+  }
+  return (
+    <>
+      <h3>Tempat penting</h3>
+      <p className="muted" style={{ fontSize: 13.5, marginBottom: 12 }}>Semua anggota dapet notif pas ada yang sampai atau pergi dari tempat ini.</p>
+      <div className="sheet-body">
+        {places.length > 0 && <div className="list" style={{ marginBottom: 14 }}>
+          {places.map(p => (
+            <div className="row" key={p.id}>
+              <div className="row-ico" style={{ background: 'var(--cyan-soft)', color: 'var(--cyan)' }}><MapPin size={18} /></div>
+              <div className="grow"><div className="t1">{p.name}</div><div className="t2">radius {p.r} m{myLoc ? ` · ${fmtDist(distM(myLoc, p))} dari kamu` : ''}</div></div>
+              <button className="icon-btn ghost" onClick={async () => { await savePlaces(gid, places.filter(x => x.id !== p.id)); sfx('cancel'); }}><Trash2 size={17} color="var(--danger)" /></button>
+            </div>
+          ))}
+        </div>}
+        <div className="field"><label>Tambah tempat {at ? '(titik yang kamu tekan di peta)' : '(lokasi kamu sekarang)'}</label>
+          <input className="input" placeholder="contoh: Rumah, Sekolah, Kantor Papa" value={name} maxLength={24} onChange={e => setName(e.target.value)} /></div>
+        <div style={{ display: 'flex', gap: 8, margin: '10px 0 14px' }}>
+          {[50, 100, 200, 500].map(v => <Press key={v} className={`chip ${r === v ? 'on' : ''}`} onClick={() => setR(v)}>{v} m</Press>)}
+        </div>
+        <button className="btn primary block" disabled={!point || name.trim().length < 2} onClick={add}><Plus size={18} /> {point ? 'Simpan tempat' : 'Nunggu GPS…'}</button>
+        <div style={{ height: 10 }} />
+      </div>
+    </>
+  );
+}
+
+// Long-press on the map.
+export function MapPointSheet({ gid, at, close }) {
+  const [label, setLabel] = useState('');
+  return (
+    <>
+      <h3>Titik ini</h3>
+      <div className="mono muted" style={{ fontSize: 13, marginBottom: 12 }}>{fmtCoord(at.lat, at.lng)}</div>
+      <input className="input" placeholder="Nama titik kumpul (opsional)" value={label} maxLength={24} onChange={e => setLabel(e.target.value)} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
+        <button className="btn primary block" onClick={async () => { await setMeet(gid, { lat: +at.lat.toFixed(6), lng: +at.lng.toFixed(6), label: label.trim() || 'Titik kumpul' }); sfx('success'); close(); }}><Flag size={18} /> Jadikan titik kumpul</button>
+        <button className="btn secondary block" onClick={() => { close(); setTimeout(() => openSheet(PlacesSheet, { gid, at }), 300); }}><MapPin size={18} /> Simpan sebagai tempat</button>
+        <button className="btn ghost block" onClick={() => { openExternal(mapsLink(at.lat, at.lng)); }}><Navigation size={18} /> Arahkan ke sini</button>
       </div>
     </>
   );

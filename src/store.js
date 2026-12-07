@@ -19,7 +19,15 @@ export const DEFAULT_SETTINGS = {
   haptics: true,
   beeps: true,
   stride: 0.68,
-  background: true
+  background: true,
+  tts: false,          // read text messages aloud
+  announce: false,     // say the sender's name before a voice clip
+  radioFx: false,      // walkie-talkie band-pass on playback
+  speed: 1,
+  quiet: false, quietFrom: 22, quietTo: 6,
+  simple: false,       // big-button mode
+  textSize: 1,
+  shakeSos: false
 };
 
 const PERSIST = ['profile', 'identity', 'groups', 'members', 'messages', 'settings', 'contacts', 'invites', 'plans', 'myRoom', 'onboarded'];
@@ -44,7 +52,10 @@ export const useStore = create(() => ({
   rx: null,                 // { gid, uid, name } currently speaking (playback)
   tx: false,
   toasts: [],
-  battery: null
+  battery: null,
+  alert: null,              // incoming SOS { gid, m }
+  rollcall: null,           // open roll call prompt { gid, id, name }
+  sosLocal: false           // my SOS countdown overlay
 }));
 
 export const S = () => useStore.getState();

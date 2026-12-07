@@ -1,57 +1,49 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2, Send, MessageSquare } from 'lucide-react';
-import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
-import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn, ConnBanner } from '../components/ui.jsx';
-import { openInvite, MemberSheet, LcdBadge, SmsLocationSheet } from '../components/sheets.jsx';
+import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2, Send, MessageSquare, ShieldCheck, MapPin } from 'lucide-react';
+import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2, patchGroup } from '../store.js';
+import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn, ConnBanner, Toggle } from '../components/ui.jsx';
+import { openInvite, MemberSheet, LcdBadge, SmsLocationSheet, PlacesSheet, MapPointSheet } from '../components/sheets.jsx';
+import { setMeet } from '../service.js';
+import { moveLabel, shareLocationText } from '../lib/location.js';
+import { shareText } from '../lib/device.js';
 import PTT from '../components/PTT.jsx';
 import MapView from '../components/MapView.jsx';
 import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
 import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
-import { setActiveGroup, sendPing, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
+import { setActiveGroup, sendPing, sendMsg, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
+import { FeedList, Composer } from '../components/Feed.jsx';
 import { distM, fmtDist, timeAgo, fmtCoord } from '../lib/location.js';
 import { randId } from '../lib/crypto.js';
 import { wifiAvailable, teachCurrent, resetHistory, ROOM_TYPES } from '../lib/rooms.js';
 import { nav } from '../nav.js';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 
-// ---------------------------------------------------------------- radio feed
-function Wave({ peaks = [], progress = 0 }) {
-  return <div className="wave">{peaks.map((p, i) => <span key={i} className={i / peaks.length < progress ? 'on' : ''} style={{ height: `${Math.max(12, p * 100)}%` }} />)}</div>;
-}
-
-function VoiceBubble({ m, gid }) {
-  const playing = useStore(s => s.playing?.id === m.id ? s.playing : null);
+// ---------------------------------------------------------------- radio
+function CallSheet({ gid, close }) {
+  const myLoc = useStore(s => s.myLoc);
+  const g = S().groups[gid];
+  const nearest = myLoc && (g?.places || []).map(p => ({ p, d: distM(myLoc, p) })).sort((a, b) => a.d - b.d)[0];
   return (
-    <motion.div className={`bubble-row ${m.mine ? 'mine' : ''}`} initial={{ opacity: 0, y: 12, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }}>
-      {!m.mine && <Avatar name={m.name} color={m.color} size={32} />}
-      <div className="bubble">
-        {!m.mine && <div className="who" style={{ color: m.color }}>{m.name}</div>}
-        <div className="voice">
-          <button className="play" onClick={() => { tapFx(); player.play({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur }); }} aria-label="Putar">
-            {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
-          </button>
-          <Wave peaks={m.peaks} progress={playing?.progress || 0} />
-        </div>
-        <div className="meta">
-          <span className="mono">{fmtDur(playing ? (playing.progress || 0) * m.dur : m.dur)}</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            {!m.mine && !m.heard && <i className="unheard-dot" />}
-            {new Date(m.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-            {m.mine && (m.status === 'sending' ? <Clock3 size={12} /> : m.status === 'failed' ? <span style={{ color: 'var(--danger)' }}>gagal</span> : <CheckCheck size={13} color="var(--green)" />)}
-          </span>
-        </div>
+    <>
+      <h3>Panggil tim</h3>
+      <div className="list" style={{ marginTop: 12 }}>
+        <Press className="row" onClick={async () => { await sendPing(gid, 'ping'); sfx('ping'); toast('Semua anggota dipanggil', 'ok'); close(); }}>
+          <div className="row-ico" style={{ background: 'var(--cyan-soft)', color: 'var(--cyan)' }}><Bell size={18} /></div>
+          <div className="grow"><div className="t1">Panggil semua</div><div className="t2">Bunyi + getar di HP semua anggota</div></div></Press>
+        <Press className="row" onClick={async () => { await sendMsg(gid, 'rollcall'); sfx('ping'); close(); }}>
+          <div className="row-ico" style={{ background: 'var(--green-soft)', color: 'var(--green)' }}><ShieldCheck size={18} /></div>
+          <div className="grow"><div className="t1">Absen: semua aman?</div><div className="t2">Tiap anggota jawab Aman / Butuh bantuan</div></div></Press>
+        <Press className="row" onClick={async () => {
+          if (!myLoc) { sfx('error'); toast('Nunggu GPS dulu ya', 'err'); return; }
+          const place = nearest && nearest.d < nearest.p.r + 30 ? nearest.p.name : null;
+          await sendMsg(gid, 'checkin', { lat: myLoc.lat, lng: myLoc.lng, acc: myLoc.acc, place }); sfx('sent'); close();
+        }}>
+          <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}><MapPin size={18} /></div>
+          <div className="grow"><div className="t1">Check-in di sini</div><div className="t2">{myLoc ? `Kirim lokasi kamu sekarang (±${Math.round(myLoc.acc)} m)` : 'Nunggu GPS…'}</div></div></Press>
       </div>
-    </motion.div>
+    </>
   );
-}
-
-function dayLabel(ts) {
-  const d = new Date(ts), now = new Date();
-  const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === now.toDateString()) return 'Hari ini';
-  if (d.toDateString() === y.toDateString()) return 'Kemarin';
-  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long' });
 }
 
 function RadioTab({ gid }) {
@@ -59,48 +51,31 @@ function RadioTab({ gid }) {
   const tx = useStore(s => s.tx);
   const rx = useStore(s => s.rx?.gid === gid ? s.rx : null);
   const g = useStore(s => s.groups[gid]);
+  const simple = useStore(s => s.settings.simple);
   const scroller = useRef(null);
   useEffect(() => { const el = scroller.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [msgs.length]);
   useEffect(() => () => releaseMicSoon(15000), []);
-  let lastDay = '';
+  const unheard = msgs.filter(m => m.type === 'voice' && !m.mine && !m.heard);
   return (
     <div className="radio-layout">
-      <div className="scroll" ref={scroller}>
-        {msgs.length ? (
-          <div className="feed">
-            <div className="sys-msg" style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--line)', fontWeight: 500, fontSize: 12 }}><Lock size={13} /> Pesan suara terenkripsi end-to-end · hilang dari server setelah 24 jam</div>
-            {msgs.map(m => {
-              const dl = dayLabel(m.ts);
-              const sep = dl !== lastDay ? <div className="day-sep" key={'d' + m.id}>{dl}</div> : null;
-              lastDay = dl;
-              return (
-                <React.Fragment key={m.id}>
-                  {sep}
-                  {m.type === 'voice' ? <VoiceBubble m={m} gid={gid} /> : (
-                    <motion.div className={`sys-msg ${m.type === 'sos' ? 'sos' : ''}`} initial={{ scale: .8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-                      {m.type === 'sos' ? <Siren size={16} /> : <Bell size={16} />}
-                      {m.mine ? 'Kamu' : m.name} {m.type === 'sos' ? 'kirim SOS!' : 'manggil semua anggota'}
-                      <span style={{ opacity: .7, fontWeight: 500 }}>{new Date(m.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
-                    </motion.div>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
-        ) : (
-          <Empty art={<motion.div animate={{ y: [0, -6, 0] }} transition={{ repeat: Infinity, duration: 3 }}><RadioArt size={140} /></motion.div>}
-            title="Channel masih sepi" text={`Tahan tombol oranye di bawah dan sapa tim ${g?.name || ''}. Undang teman biar ada yang denger!`}
-            action={<button className="btn secondary sm" onClick={() => { tapFx(); openInvite(gid); }}><UserPlus size={16} /> Undang teman</button>} />
+      <div className="radio-main">
+        {unheard.length > 1 && !rx && (
+          <button className="unheard-pill" onClick={() => { tapFx(); player.queueUnheard(unheard.map(m => ({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur }))); }}><Play size={14} fill="currentColor" /> Putar {unheard.length} pesan baru</button>
         )}
+        <div className="scroll" ref={scroller}>
+          {msgs.length ? <FeedList gid={gid} msgs={msgs} /> : (
+            <Empty art={<motion.div animate={{ y: [0, -6, 0] }} transition={{ repeat: Infinity, duration: 3 }}><RadioArt size={140} /></motion.div>}
+              title="Channel masih sepi" text={`Tahan tombol oranye di bawah dan sapa tim ${g?.name || ''}. Atau tap status cepet.`}
+              action={<button className="btn secondary sm" onClick={() => { tapFx(); openInvite(gid); }}><UserPlus size={16} /> Undang teman</button>} />
+          )}
+        </div>
+        {!simple && <Composer gid={gid} />}
       </div>
       <div className="deck">
         <div className="deck-row" style={{ alignItems: 'flex-end' }}>
-          <Press className="deck-side" aria-label="Panggil" onClick={async () => { await sendPing(gid, 'ping'); sfx('ping'); toast('Semua anggota dipanggil', 'ok'); }}><Bell size={22} /></Press>
+          <Press className="deck-side" aria-label="Panggil" onClick={() => openSheet(CallSheet, { gid })}><Bell size={22} /></Press>
           <PTT gid={gid} />
-          <Press className="deck-side sos" aria-label="SOS" onClick={async () => {
-            if (S().conn !== 'online') { openSheet(SmsLocationSheet, { gid, sos: true }); return; }
-            if (await confirmDialog({ title: 'Kirim SOS?', text: 'Semua anggota dapet tanda darurat plus lokasi terakhir kamu. Mau sekalian kirim SMS juga? Bisa dari tab Peta.', ok: 'Kirim SOS', danger: true })) { await sendPing(gid, 'sos'); buzz('heavy'); }
-          }}><Siren size={22} /></Press>
+          <Press className="deck-side sos" aria-label="SOS" onClick={() => set({ sosLocal: { gid } })}><Siren size={22} /></Press>
         </div>
         <div className="leds">
           <span className={`led ${tx ? 'tx' : ''}`}><i />TX</span>
@@ -132,11 +107,20 @@ function MapTab({ gid }) {
   const [fitKey, setFitKey] = useState(0);
   const withLoc = people.filter(p => p.card.loc);
   const conn = useStore(s => s.conn);
+  const g = useStore(s => s.groups[gid]);
   return (
     <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
-      <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })} />
+      <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })}
+        places={g?.places || []} meet={g?.meet || null} onLongPress={at => { buzz('medium'); openSheet(MapPointSheet, { gid, at }); }} />
       {myLoc && <div className="acc-pill"><span style={{ width: 8, height: 8, borderRadius: 4, background: myLoc.acc < 10 ? 'var(--green)' : myLoc.acc < 30 ? 'var(--yellow)' : 'var(--danger)' }} /> GPS ±{Math.round(myLoc.acc)} m</div>}
       <div className="map-panel">
+        <div className="map-actions">
+          <Press className="chip" onClick={async () => { if (!myLoc) { toast('Nunggu GPS dulu', 'err'); return; } const near = (g?.places || []).find(p => distM(myLoc, p) < p.r + 30); await sendMsg(gid, 'checkin', { lat: myLoc.lat, lng: myLoc.lng, acc: myLoc.acc, place: near?.name || null }); sfx('sent'); toast('Check-in terkirim', 'ok'); }}><MapPin size={15} /> Check-in</Press>
+          <Press className="chip" onClick={() => openSheet(PlacesSheet, { gid })}>📍 Tempat{g?.places?.length ? ` (${g.places.length})` : ''}</Press>
+          {g?.meet ? <Press className="chip" onClick={async () => { await setMeet(gid, null); sfx('cancel'); }}>🚩 Hapus titik kumpul</Press>
+            : <Press className="chip" onClick={() => { if (myLoc) openSheet(MapPointSheet, { gid, at: { lat: myLoc.lat, lng: myLoc.lng } }); else toast('Tahan lama di peta buat pilih titik', 'info'); }}>🚩 Titik kumpul</Press>}
+          <Press className="chip" onClick={() => { if (myLoc) shareText(shareLocationText(S().profile.name, myLoc), 'Lokasi'); }}><Send size={15} /> Bagikan lokasiku</Press>
+        </div>
         {conn !== 'online' && (
           <div className="card" style={{ padding: 12, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -157,7 +141,7 @@ function MapTab({ gid }) {
               <Avatar name={p.card.name} color={p.card.color} size={34} online={p.online} />
               <div style={{ textAlign: 'left' }}>
                 <div style={{ fontWeight: 650, fontSize: 13.5 }}>{p.card.name}</div>
-                <div className="muted" style={{ fontSize: 11.5 }}>{p.card.room?.name ? `${p.card.room.name} · ` : ''}{p.card.loc ? (myLoc ? fmtDist(distM(myLoc, p.card.loc)) : `±${Math.round(p.card.loc.acc)} m`) : 'tanpa lokasi'}</div>
+                <div className="muted" style={{ fontSize: 11.5 }}>{moveLabel(p.card.loc) ? moveLabel(p.card.loc).i + ' ' : ''}{p.card.room?.name ? `${p.card.room.name} · ` : ''}{p.card.loc ? (myLoc ? fmtDist(distM(myLoc, p.card.loc)) : `±${Math.round(p.card.loc.acc)} m`) : 'tanpa lokasi'}</div>
               </div>
             </Press>
           )) : (
@@ -374,6 +358,7 @@ function MembersTab({ gid }) {
                   <div className="t1">{p.card.name}{p.me ? ' (kamu)' : ''}{p.card.uid === g.createdBy ? <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}> · admin</span> : null}</div>
                   <div className="t2">
                     {p.talking ? <span style={{ color: 'var(--green)', fontWeight: 650 }}>lagi ngomong…</span> : p.online ? <span style={{ color: 'var(--green)' }}>online</span> : timeAgo(p.card.ts)}
+                    {p.card.status && <><span>·</span>💬 {p.card.status}</>}
                     {p.card.room?.name && <><span>·</span><DoorOpen size={12} />{p.card.room.name}</>}
                     {d != null && <><span>·</span>{fmtDist(d)}</>}
                   </div>
@@ -385,6 +370,8 @@ function MembersTab({ gid }) {
         </div>
         <div className="section-title">Pengaturan grup</div>
         <div className="list">
+          <div className="row"><div className="row-ico" style={{ background: 'var(--surface2)' }}>🔕</div><div className="grow"><div className="t1">Bisukan grup</div><div className="t2">Nggak bunyi & nggak auto-putar (SOS tetap bunyi)</div></div><Toggle on={!!g.muted} onChange={v => patchGroup(gid, { muted: v })} /></div>
+          <div className="row"><div className="row-ico" style={{ background: 'var(--surface2)' }}>📌</div><div className="grow"><div className="t1">Pin di atas</div><div className="t2">Grup ini selalu paling atas</div></div><Toggle on={!!g.pinned} onChange={v => patchGroup(gid, { pinned: v })} /></div>
           {isAdmin && <Press className="row" onClick={rename}><div className="row-ico" style={{ background: 'var(--surface2)' }}><Pencil size={17} /></div><div className="grow"><div className="t1">Ganti nama grup</div></div></Press>}
           <Press className="row" onClick={leave}><div className="row-ico" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}><LogOut size={17} /></div><div className="grow"><div className="t1" style={{ color: 'var(--danger)' }}>Keluar dari grup</div></div></Press>
         </div>
@@ -397,6 +384,7 @@ function MembersTab({ gid }) {
 export default function Channel({ gid }) {
   const g = useStore(s => s.groups[gid]);
   const [tab, setTab] = useState('radio');
+  const simple = useStore(s => s.settings.simple);
   const people = usePeople(gid);
   useEffect(() => { setActiveGroup(gid); return () => setActiveGroup(null); }, [gid]);
   useEffect(() => { if (g) setActiveGroup(gid); }, [g?.unread]);
@@ -417,7 +405,7 @@ export default function Channel({ gid }) {
         <Seg value={tab} onChange={setTab} items={[
           { id: 'radio', label: 'Radio', icon: <RadioIcon size={15} /> },
           { id: 'peta', label: 'Peta', icon: <MapIcon size={15} /> },
-          { id: 'denah', label: 'Denah', icon: <LayoutGrid size={15} /> },
+          ...(simple ? [] : [{ id: 'denah', label: 'Denah', icon: <LayoutGrid size={15} /> }]),
           { id: 'anggota', label: 'Tim', icon: <Users size={15} /> }
         ]} />
       </div>

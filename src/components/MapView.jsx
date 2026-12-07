@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { Crosshair, Maximize, Layers as LayersIcon } from 'lucide-react';
+import { Crosshair, Maximize, Layers as LayersIcon, Footprints } from 'lucide-react';
+import { getTrail } from '../lib/location.js';
 import { useStore, isOnline } from '../store.js';
 import { initials } from './ui.jsx';
 import { tapFx } from '../lib/sfx.js';
@@ -21,19 +22,25 @@ const ATTR = {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+function arrowHtml(loc) {
+  if (loc?.heading == null || !(loc.speed > 0.6)) return '';
+  return `<div class="hdg" style="transform:rotate(${Math.round(loc.heading)}deg)"></div>`;
+}
 function markerHtml(card, online, talking) {
   const room = card.room?.name ? `<small>· ${esc(card.room.name)}</small>` : '';
   const ago = online ? '' : `<small style="color:#ccc">· ${esc(timeAgo(card.loc?.ts || card.ts))}</small>`;
   return `<div class="mk ${online ? '' : 'off'} ${talking ? 'talk' : ''}">
     <div class="av" style="background:radial-gradient(circle at 30% 25%, color-mix(in srgb, ${card.color} 55%, #fff), ${card.color} 60%)">${esc(initials(card.name))}</div>
-    <div class="tail"></div><div class="lbl">${esc(card.name)}${room}${ago}</div></div>`;
+    ${arrowHtml(card.loc)}<div class="tail"></div><div class="lbl">${esc(card.name)}${room}${ago}</div></div>`;
 }
 
 // people: [{ key, uid, gid, card }]
-export default function MapView({ people, onSelect, fitKey }) {
+export default function MapView({ people, onSelect, fitKey, places = [], meet = null, onLongPress }) {
   const box = useRef(null);
   const mapRef = useRef(null);
-  const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null });
+  const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null, places: [], meet: null, myTrail: null });
+  const [showTrail, setShowTrail] = React.useState(false);
+  const lpRef = useRef(onLongPress); lpRef.current = onLongPress;
   const myLoc = useStore(s => s.myLoc);
   const themeSetting = useStore(s => s.settings.theme);
   const rx = useStore(s => s.rx);
@@ -46,6 +53,7 @@ export default function MapView({ people, onSelect, fitKey }) {
   useEffect(() => {
     const map = L.map(box.current, { zoomControl: false, attributionControl: true, maxZoom: 21, zoomSnap: 0.5 }).setView([-2.5, 118], 4);
     mapRef.current = map;
+    map.on('contextmenu', e => lpRef.current?.(e.latlng));
     setTimeout(() => map.invalidateSize(), 120);
     const ro = new ResizeObserver(() => map.invalidateSize());
     ro.observe(box.current);
@@ -115,6 +123,31 @@ export default function MapView({ people, onSelect, fitKey }) {
 
   useEffect(() => { if (fitKey) fit(true); }, [fitKey]);
 
+  // saved places (geofences) and meeting point
+  useEffect(() => {
+    const map = mapRef.current, l = layer.current;
+    if (!map) return;
+    l.places.forEach(x => map.removeLayer(x));
+    l.places = [];
+    for (const p of places) {
+      l.places.push(L.circle([p.lat, p.lng], { radius: p.r, color: '#35d0ff', weight: 1.5, dashArray: '4 6', fillOpacity: 0.06 }).addTo(map));
+      l.places.push(L.marker([p.lat, p.lng], { icon: L.divIcon({ html: `<div class="place-lbl">${esc(p.name)}</div>`, className: '', iconSize: [0, 0] }), interactive: false }).addTo(map));
+    }
+    if (l.meet) { map.removeLayer(l.meet); l.meet = null; }
+    if (meet) l.meet = L.marker([meet.lat, meet.lng], { icon: L.divIcon({ html: `<div class="meet-flag"><span>🚩</span><b>${esc(meet.label || 'Titik kumpul')}</b></div>`, className: '', iconSize: [30, 30], iconAnchor: [8, 30] }), zIndexOffset: 400 }).addTo(map);
+  }, [JSON.stringify(places), JSON.stringify(meet)]);
+
+  // my own breadcrumb trail
+  useEffect(() => {
+    const map = mapRef.current, l = layer.current;
+    if (!map) return;
+    if (l.myTrail) { map.removeLayer(l.myTrail); l.myTrail = null; }
+    if (showTrail) {
+      const t = getTrail(300).map(p => [p[0], p[1]]);
+      if (t.length > 1) l.myTrail = L.polyline(t, { color: '#35a8ff', weight: 4, opacity: 0.85 }).addTo(map);
+    }
+  }, [showTrail, myLoc]);
+
   function fit(anim = true) {
     const map = mapRef.current, l = layer.current;
     if (!map) return false;
@@ -132,6 +165,7 @@ export default function MapView({ people, onSelect, fitKey }) {
       <div className="map-fabs">
         <button className="map-fab" aria-label="Lokasi saya" onClick={() => { tapFx(); const l = layer.current; if (l.me) mapRef.current.setView(l.me.getLatLng(), 19); }}><Crosshair size={20} /></button>
         <button className="map-fab" aria-label="Semua" onClick={() => { tapFx(); fit(true); }}><Maximize size={19} /></button>
+        <button className="map-fab" aria-label="Jejak saya" style={showTrail ? { background: 'var(--primary)', color: 'var(--primary-ink)' } : undefined} onClick={() => { tapFx(); setShowTrail(v => !v); }}><Footprints size={19} /></button>
         <button className="map-fab" aria-label="Satelit" onClick={() => { tapFx(); styleIdx = (styleIdx + 1) % STYLES.length; try { localStorage.setItem('app:mapStyle', STYLES[styleIdx]); } catch { /* ignore */ } setTiles(resolveMode()); }}><LayersIcon size={19} /></button>
       </div>
     </div>

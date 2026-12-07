@@ -39,7 +39,8 @@ function ChannelCard({ g, i }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <b style={{ fontFamily: 'var(--display)', fontSize: 17, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</b>
-            {g.unread > 0 && <span className="badge">{g.unread}</span>}
+            {g.pinned && <span title="Dipin">📌</span>}{g.muted && <span title="Dibisukan">🔕</span>}
+            {g.unread > 0 && <span className="badge" style={g.muted ? { background: 'var(--surface3)', color: 'var(--text2)' } : undefined}>{g.unread}</span>}
           </div>
           <div className="mono" style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{frequency(g.gid)} MHz · <Lock size={10} style={{ verticalAlign: -1 }} /> E2E</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7, fontSize: 12.5 }}>
@@ -81,7 +82,7 @@ function InviteCard({ inv }) {
 }
 
 export default function Channels() {
-  const groups = useShallow2(s => Object.values(s.groups).sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)));
+  const groups = useShallow2(s => Object.values(s.groups).sort((a, b) => (!!b.pinned - !!a.pinned) || (b.lastTs || 0) - (a.lastTs || 0)));
   const invites = useStore(s => s.invites);
   const me = useStore(s => s.profile);
   return (

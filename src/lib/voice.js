@@ -132,6 +132,34 @@ const unlock = () => {
 ['pointerdown', 'touchend'].forEach(e => window.addEventListener(e, unlock, { capture: true, passive: true }));
 let queue = [];
 let current = null;
+let playedHook = null;
+let announceHook = null;
+export const setPlayHooks = (played, announce) => { playedHook = played; announceHook = announce; };
+// optional walkie-talkie colouring of playback
+let fxChain = null;
+function ensureFx() {
+  const ctx = audio.ctx;
+  if (fxChain || !ctx) return fxChain;
+  try {
+    const src = ctx.createMediaElementSource(el);
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 320;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
+    const sh = ctx.createWaveShaper(); const c = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; c[i] = Math.tanh(x * 2.2); } sh.curve = c;
+    const dry = ctx.createGain(), wet = ctx.createGain();
+    src.connect(dry); dry.connect(ctx.destination);
+    src.connect(hp); hp.connect(lp); lp.connect(sh); sh.connect(wet); wet.connect(ctx.destination);
+    fxChain = { dry, wet };
+  } catch (e) { console.warn('fx', e?.message); }
+  return fxChain;
+}
+function applyFx() {
+  const on = S().settings.radioFx;
+  if (!on && !fxChain) return;
+  const f = ensureFx();
+  if (!f) return;
+  f.dry.gain.value = on ? 0 : 1; f.wet.gain.value = on ? 0.9 : 0;
+  if (audio.ctx.state !== 'running') audio.ctx.resume().catch(() => {});
+}
 let urlNow = null;
 let raf = 0;
 
@@ -153,6 +181,7 @@ async function playNext() {
   if (!blob) { playNext(); return; }
   current = item;
   set({ playing: { ...item, progress: 0 }, rx: { gid: item.gid, uid: item.from, name: item.name, color: item.color } });
+  if (item.radio !== false && announceHook && S().settings.announce) { try { await announceHook(item); } catch { /* ignore */ } }
   if (item.radio !== false) { sfx('squelch'); await wait(Math.max(120, sfxDuration('squelch') * 1000 - 120)); }
   if (current !== item) return;
   const base = (blob.type || '').split(';')[0];
@@ -162,8 +191,11 @@ async function playNext() {
     urlNow = URL.createObjectURL(blob);
     el.src = urlNow;
     el.currentTime = 0;
+    el.playbackRate = S().settings.speed || 1;
+    applyFx();
     try {
       await el.play();
+      playedHook?.(item);
       cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
       patchMessage(item.gid, item.id, { heard: true });
       return;
@@ -177,7 +209,9 @@ async function playNext() {
     if (current !== item) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = S().settings.speed || 1;
     src.connect(ctx.destination);
+    playedHook?.(item);
     const t0 = ctx.currentTime;
     webSrc = src;
     src.onended = () => { if (webSrc === src) { webSrc = null; finish(true); } };
@@ -223,7 +257,9 @@ export const player = {
     if (webSrc) { const w = webSrc; webSrc = null; try { w.stop(); } catch { /* ignore */ } }
     if (current) { el.pause(); current = null; cancelAnimationFrame(raf); set({ playing: null, rx: null }); }
   },
-  isBusy: () => !!current
+  isBusy: () => !!current,
+  queueUnheard(items) { items.forEach(i => this.enqueue(i)); },
+  setSpeed(v) { el.playbackRate = v; if (webSrc) webSrc.playbackRate.value = v; }
 };
 
 export function fmtDur(s) {
