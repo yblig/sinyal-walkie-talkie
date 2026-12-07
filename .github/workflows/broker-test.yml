@@ -1,0 +1,14 @@
+name: Broker check
+on:
+  push:
+    branches: [broker-test]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm i --no-save mqtt@5
+      - run: MODE=read node test/durable.mjs
+      - run: MODE=write node test/durable.mjs
