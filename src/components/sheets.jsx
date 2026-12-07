@@ -7,7 +7,7 @@ import { Avatar, Press, openSheet } from './ui.jsx';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { inviteCode, parseInviteCode } from '../lib/crypto.js';
 import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile } from '../service.js';
-import { copyText, shareText, readClipboard, APP_URL, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
+import { copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
 import { distM, fmtDist, timeAgo, mapsLink } from '../lib/location.js';
 import { nav } from '../nav.js';
 
@@ -53,10 +53,11 @@ export function CreateGroupSheet({ close }) {
   );
 }
 
-export function JoinGroupSheet({ close, initial = '' }) {
+export function JoinGroupSheet({ close, initial = '', auto = false }) {
   const [code, setCode] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  useEffect(() => { if (auto && initial) setTimeout(go, 250); }, []);
   useEffect(() => { if (!initial) readClipboard().then(t => { if (parseInviteCode(t)) setCode(t.match(/SNY-[A-Za-z0-9_-]{43}/)[0]); }); }, []);
   async function go() {
     const key = parseInviteCode(code);
@@ -98,9 +99,9 @@ export function InviteSheet({ gid, close }) {
   const [qr, setQr] = useState('');
   const [sent, setSent] = useState({});
   const code = g ? inviteCode(g.key) : '';
-  useEffect(() => { if (code) QRCode.toDataURL(code, { margin: 1, width: 360, color: { dark: '#0c100e', light: '#ffffff' } }).then(setQr); }, [code]);
+  useEffect(() => { if (code) QRCode.toDataURL(joinLink(code), { margin: 1, width: 360, color: { dark: '#0c100e', light: '#ffffff' } }).then(setQr); }, [code]);
   if (!g) return null;
-  const text = `Gabung grup "${g.name}" di Sinyal (walkie-talkie)\n\nKode undangan:\n${code}\n\nBuka Sinyal → Gabung pakai kode → tempel.\nBelum punya aplikasinya? ${APP_URL}`;
+  const text = `Gabung grup "${g.name}" di Sinyal (walkie-talkie)\n\nTap link ini (iPhone/HP/laptop):\n${joinLink(code)}\n\nAtau di aplikasi Android: Gabung pakai kode → tempel\n${code}\n\nAPK Android: ${APP_URL}`;
   const candidates = Object.values(found).filter(f => !members[f.uid]);
   async function invite(f) {
     tapFx();
@@ -121,7 +122,7 @@ export function InviteSheet({ gid, close }) {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-          <button className="btn secondary" style={{ flex: 1 }} onClick={async () => { tapFx(); await copyText(code); sfx('success'); toast('Kode disalin', 'ok'); }}><Copy size={17} /> Salin</button>
+          <button className="btn secondary" style={{ flex: 1 }} onClick={async () => { tapFx(); await copyText(joinLink(code)); sfx('success'); toast('Link undangan disalin', 'ok'); }}><Copy size={17} /> Salin link</button>
           <button className="btn primary" style={{ flex: 1 }} onClick={async () => { tapFx(); const r = await shareText(text, 'Undangan Sinyal'); if (r === 'copied') toast('Teks undangan disalin', 'ok'); }}><Share2 size={17} /> Bagikan</button>
         </div>
         <div className="section-title"><UserPlus size={14} /> Dari kontak yang pakai Sinyal</div>

@@ -6,7 +6,9 @@ import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { useStore, S } from './store.js';
 import { native } from './lib/native.js';
-import { Layers, Toasts, closeTop } from './components/ui.jsx';
+import { Layers, Toasts, closeTop, openSheet } from './components/ui.jsx';
+import { JoinGroupSheet } from './components/sheets.jsx';
+import { takePendingJoin } from './lib/device.js';
 import { tapFx } from './lib/sfx.js';
 import { startServices, publishMember, reconnect, net } from './service.js';
 import { startLocation, initBattery } from './lib/location.js';
@@ -72,6 +74,8 @@ function Main() {
     startLocation();
     startRoomLoop();
     initBattery();
+    const code = takePendingJoin();
+    if (code) setTimeout(() => openSheet(JoinGroupSheet, { initial: code, auto: true }), 600);
     const offBack = native.onBack(() => {
       if (closeTop()) return true;
       const st = useNav.getState();

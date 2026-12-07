@@ -2,7 +2,7 @@
 import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval';
 import { audio } from './audio.js';
 import { sfx, sfxDuration } from './sfx.js';
-import { S, set, patchMessage } from '../store.js';
+import { S, set, patchMessage, toast } from '../store.js';
 
 export const MAX_SEC = 60;
 let stream = null;
@@ -23,7 +23,8 @@ export function releaseMicSoon(ms = 20000) {
 }
 
 function pickMime() {
-  const c = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'];
+  // AAC in MP4 plays on Android, iPhone and every browser; fall back to Opus/WebM.
+  const c = ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'];
   for (const m of c) { try { if (window.MediaRecorder?.isTypeSupported(m)) return m; } catch { /* ignore */ } }
   return '';
 }
@@ -96,15 +97,39 @@ function downsample(arr, n) {
 }
 
 // ---- audio blob storage
+// stored as ArrayBuffer (+type): Blobs in IndexedDB are flaky on some Safari versions
+const memVoices = new Map();
 export const voiceStore = {
-  put: (id, blob) => idbSet('v:' + id, blob),
-  get: id => idbGet('v:' + id),
-  del: id => idbDel('v:' + id)
+  async put(id, blob) {
+    memVoices.set(id, blob);
+    try { await idbSet('v:' + id, { type: blob.type, buf: await blob.arrayBuffer() }); } catch (e) { console.warn('voice store', e?.message); }
+  },
+  async get(id) {
+    if (memVoices.has(id)) return memVoices.get(id);
+    try {
+      const v = await idbGet('v:' + id);
+      if (!v) return null;
+      if (v instanceof Blob) return v;
+      return new Blob([v.buf], { type: v.type });
+    } catch { return null; }
+  },
+  del(id) { memVoices.delete(id); return idbDel('v:' + id).catch(() => {}); }
 };
 
 // ---- playback queue
 const el = new Audio();
 el.preload = 'auto';
+el.setAttribute('playsinline', '');
+// iOS only lets an <audio> element play programmatically after it played once inside a tap.
+const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+let unlocked = false;
+const unlock = () => {
+  if (unlocked) return;
+  unlocked = true;
+  if (current) return;
+  try { el.src = SILENT; const p = el.play(); p?.then(() => el.pause()).catch(() => { unlocked = false; }); } catch { unlocked = false; }
+};
+['pointerdown', 'touchend'].forEach(e => window.addEventListener(e, unlock, { capture: true, passive: true }));
 let queue = [];
 let current = null;
 let urlNow = null;
@@ -130,19 +155,43 @@ async function playNext() {
   set({ playing: { ...item, progress: 0 }, rx: { gid: item.gid, uid: item.from, name: item.name, color: item.color } });
   if (item.radio !== false) { sfx('squelch'); await wait(Math.max(120, sfxDuration('squelch') * 1000 - 120)); }
   if (current !== item) return;
-  if (urlNow) URL.revokeObjectURL(urlNow);
-  urlNow = URL.createObjectURL(blob);
-  el.src = urlNow;
-  el.currentTime = 0;
+  const base = (blob.type || '').split(';')[0];
+  const native = !base || el.canPlayType(base) !== '';
+  if (native) {
+    if (urlNow) URL.revokeObjectURL(urlNow);
+    urlNow = URL.createObjectURL(blob);
+    el.src = urlNow;
+    el.currentTime = 0;
+    try {
+      await el.play();
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
+      patchMessage(item.gid, item.id, { heard: true });
+      return;
+    } catch (e) { console.warn('play failed, trying Web Audio', e?.message); }
+  }
+  // fallback: decode with Web Audio (handles formats the <audio> element refuses)
   try {
-    await el.play();
-    cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
+    const ctx = audio.ctx;
+    if (ctx.state !== 'running') await ctx.resume();
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    if (current !== item) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    const t0 = ctx.currentTime;
+    webSrc = src;
+    src.onended = () => { if (webSrc === src) { webSrc = null; finish(true); } };
+    src.start();
     patchMessage(item.gid, item.id, { heard: true });
+    const loop = () => { if (webSrc !== src) return; set({ playing: { ...item, progress: Math.min(1, (ctx.currentTime - t0) / buf.duration) } }); raf = requestAnimationFrame(loop); };
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
   } catch (e) {
-    console.warn('play failed', e);
+    console.warn('decode failed', e?.message);
+    toast('Pesan suara ini nggak bisa diputar di perangkat ini', 'err');
     finish(false);
   }
 }
+let webSrc = null;
 
 function finish(withRoger = true) {
   const was = current;
@@ -171,6 +220,7 @@ export const player = {
   },
   stop(clearQueue = true) {
     if (clearQueue) queue = [];
+    if (webSrc) { const w = webSrc; webSrc = null; try { w.stop(); } catch { /* ignore */ } }
     if (current) { el.pause(); current = null; cancelAnimationFrame(raf); set({ playing: null, rx: null }); }
   },
   isBusy: () => !!current

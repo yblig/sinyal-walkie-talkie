@@ -203,7 +203,10 @@ async function teachRoom(plan, room) {
     if (wifiAvailable()) { sfx('error'); toast('Wi-Fi nggak kebaca. Nyalain Wi-Fi & Lokasi ya', 'err', 3200); return false; }
   }
   resetHistory();
-  set({ myRoom: { ...S().myRoom, detected: { planId: plan.id, roomId: room.id, name: room.name, type: room.type, conf: 1, ts: Date.now() }, guess: null } });
+  const pick = { planId: plan.id, roomId: room.id, name: room.name, type: room.type, conf: 1, ts: Date.now() };
+  // without Wi-Fi scanning (iPhone / browser) the choice stays until changed
+  if (!wifiAvailable()) set({ myRoom: { ...S().myRoom, mode: 'manual', manual: pick, guess: null } });
+  else set({ myRoom: { ...S().myRoom, detected: pick, guess: null } });
   sfx('success'); buzz('success');
   return true;
 }

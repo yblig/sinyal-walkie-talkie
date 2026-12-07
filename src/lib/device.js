@@ -84,6 +84,19 @@ export async function readClipboard() {
 
 export function openExternal(url) { window.open(url, '_blank'); }
 export const APP_URL = 'https://github.com/yblig/sinyal-walkie-talkie/releases/latest';
+export const WEB_URL = 'https://sinyal-walkie-talkie.vercel.app/';
+export const joinLink = code => `${WEB_URL}#join=${code}`;
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+export const isWeb = !isNative;
+
+// invite code from a link like https://…/#join=SNY-xxxx (the fragment never reaches any server)
+export let pendingJoin = null;
+try {
+  const m = location.hash.match(/join=(SNY-[A-Za-z0-9_-]{43})/);
+  if (m) { pendingJoin = m[1]; history.replaceState(null, '', location.pathname + location.search); }
+} catch { /* ignore */ }
+export function takePendingJoin() { const c = pendingJoin; pendingJoin = null; return c; }
 
 // Input next to a fixed "+<cc>" prefix → full number digits
 export function phoneFromLocal(input, cc = S().settings.countryCode || '62') {

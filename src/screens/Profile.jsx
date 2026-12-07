@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
+import { Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
 import { useStore, S, set, setSetting, toast, DEFAULT_SETTINGS } from '../store.js';
 import { Avatar, Toggle, openSheet, confirmDialog, Press, Conn, Logo } from '../components/ui.jsx';
 import { EditProfileSheet } from '../components/sheets.jsx';
 import { BROKERS } from '../lib/net.js';
-import { prettyPhone } from '../lib/device.js';
+import { prettyPhone, isWeb, APP_URL, WEB_URL, openExternal, shareText } from '../lib/device.js';
 import { restartLocation, stopLocation, startLocation } from '../lib/location.js';
 import { reconnect, wipeAll, publishMember } from '../service.js';
 import { storage } from '../lib/storage.js';
@@ -141,6 +141,8 @@ export default function Profile() {
 
           <div className="section-title">Tentang</div>
           <div className="list">
+            {isWeb ? <Row icon={Download} title="Download APK Android" sub="Versi aplikasi: kontak & deteksi Wi-Fi ruangan" right={<ChevronRight size={18} className="muted" />} onClick={() => openExternal(APP_URL)} />
+              : <Row icon={Globe} title="Versi web (iPhone & laptop)" sub={WEB_URL.replace('https://', '')} right={<ChevronRight size={18} className="muted" />} onClick={() => shareText(`Sinyal versi web (iPhone/laptop): ${WEB_URL}`)} />}
             <Row icon={ShieldCheck} color="var(--green)" bg="var(--green-soft)" title="Keamanan & privasi" right={<ChevronRight size={18} className="muted" />} onClick={() => openSheet(SecuritySheet)} />
             <Row icon={Wifi} title="Soal akurasi lokasi" sub="GPS HP akurat 3–10 m di luar. Di dalam rumah pakai Denah + Wi-Fi." />
             <Row icon={Trash2} color="var(--danger)" bg="var(--danger-soft)" title={<span style={{ color: 'var(--danger)' }}>Hapus semua data</span>} onClick={reset} />

@@ -9,6 +9,22 @@ import { timeAgo } from '../lib/location.js';
 import { nav } from '../nav.js';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { toast } from '../store.js';
+import { isIOS, isStandalone, isWeb } from '../lib/device.js';
+import { storage } from '../lib/storage.js';
+import { Share as ShareIcon, PlusSquare, X as XIcon } from 'lucide-react';
+import { useState } from 'react';
+
+function InstallHint() {
+  const [hide, setHide] = useState(() => storage.get('hideA2HS', false));
+  if (hide || !isWeb || !isIOS() || isStandalone()) return null;
+  return (
+    <div className="card" style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'center', borderColor: 'color-mix(in srgb, var(--cyan) 40%, transparent)' }}>
+      <PlusSquare size={22} color="var(--cyan)" style={{ flexShrink: 0 }} />
+      <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.45 }}>Biar kayak aplikasi: tap <ShareIcon size={14} style={{ verticalAlign: -2 }} /> <b>Bagikan</b> di Safari, lalu <b>Tambah ke Layar Utama</b>.</div>
+      <button className="icon-btn ghost" style={{ width: 36, height: 36 }} onClick={() => { storage.set('hideA2HS', true); setHide(true); }} aria-label="Tutup"><XIcon size={16} /></button>
+    </div>
+  );
+}
 
 function ChannelCard({ g, i }) {
   const members = useStore(s => s.members[g.gid] || EMPTY);
@@ -77,6 +93,7 @@ export default function Channels() {
       </div>
       <div className="scroll tab-pad">
         <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+          <InstallHint />
           {invites.map(inv => <InviteCard key={inv.id} inv={inv} />)}
           {groups.map((g, i) => <ChannelCard key={g.gid} g={g} i={i} />)}
           {!groups.length && (

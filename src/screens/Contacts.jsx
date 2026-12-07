@@ -5,7 +5,7 @@ import { useStore, S, set, toast } from '../store.js';
 import { Avatar, Empty, ContactsArt, openSheet, Press } from '../components/ui.jsx';
 import { PickGroupSheet } from '../components/sheets.jsx';
 import { lookupPhones } from '../service.js';
-import { readContacts, contactsAvailable, prettyPhone, shareText, APP_URL, phoneFromLocal } from '../lib/device.js';
+import { readContacts, contactsAvailable, prettyPhone, shareText, APP_URL, WEB_URL, phoneFromLocal } from '../lib/device.js';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 
 function addFound(phone, entry) {
@@ -62,7 +62,7 @@ export default function ContactsScreen() {
   const filt = x => !ql || (x.contactName || x.name || '').toLowerCase().includes(ql) || (x.phone || '').includes(ql.replace(/\D/g, '') || '§');
   const others = useMemo(() => contacts.list.filter(c => !foundPhones.has(c.phone)).filter(filt).slice(0, 300), [contacts.list, found.length, ql]);
   const fl = found.filter(filt).sort((a, b) => (a.contactName || a.name).localeCompare(b.contactName || b.name));
-  const inviteText = name => `Hai${name ? ' ' + name.split(' ')[0] : ''}! Yuk pakai Sinyal, walkie-talkie buat tim kita. Bisa kirim suara + lihat lokasi (cuma di grup, terenkripsi).\nDownload: ${APP_URL}`;
+  const inviteText = name => `Hai${name ? ' ' + name.split(' ')[0] : ''}! Yuk pakai Sinyal, walkie-talkie buat tim kita. Bisa kirim suara + lihat lokasi (cuma di grup, terenkripsi).\niPhone / laptop: ${WEB_URL}\nAndroid (APK): ${APP_URL}`;
 
   return (
     <>
