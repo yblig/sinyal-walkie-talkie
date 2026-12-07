@@ -9,10 +9,14 @@ import { timeAgo } from '../lib/location.js';
 const TILES = {
   dark: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   light: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-  sat: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+  sat: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  esri: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
 };
+const STYLES = ['base', 'sat', 'esri'];
+let styleIdx = 0;
+try { styleIdx = Math.max(0, STYLES.indexOf(localStorage.getItem('app:mapStyle') || 'base')); } catch { /* ignore */ }
 const ATTR = {
-  dark: '© OpenStreetMap', light: '© OpenStreetMap', sat: '© Esri, Maxar, Earthstar'
+  dark: '© OpenStreetMap', light: '© OpenStreetMap', sat: '© Esri, Maxar, Earthstar', esri: '© Esri, HERE, OpenStreetMap'
 };
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -52,10 +56,11 @@ export default function MapView({ people, onSelect, fitKey }) {
     const map = mapRef.current, l = layer.current;
     if (!map || l.mode === mode) return;
     if (l.tiles) map.removeLayer(l.tiles);
-    l.tiles = L.tileLayer(TILES[mode], { maxZoom: 21, maxNativeZoom: 19, attribution: ATTR[mode], className: mode === 'dark' ? 'tiles-dark' : '' }).addTo(map);
+    l.tiles = L.tileLayer(TILES[mode], { maxZoom: 21, maxNativeZoom: mode === 'esri' ? 18 : 19, attribution: ATTR[mode], className: mode === 'dark' ? 'tiles-dark' : '' }).addTo(map);
     l.mode = mode;
   }
-  useEffect(() => { setTiles(modeRef.current === 'sat' ? 'sat' : themeMode()); }, [themeSetting]);
+  const resolveMode = () => (STYLES[styleIdx] === 'base' ? themeMode() : STYLES[styleIdx]);
+  useEffect(() => { setTiles(resolveMode()); }, [themeSetting]);
 
   // members
   useEffect(() => {
@@ -119,7 +124,7 @@ export default function MapView({ people, onSelect, fitKey }) {
       <div className="map-fabs">
         <button className="map-fab" aria-label="Lokasi saya" onClick={() => { tapFx(); const l = layer.current; if (l.me) mapRef.current.setView(l.me.getLatLng(), 19); }}><Crosshair size={20} /></button>
         <button className="map-fab" aria-label="Semua" onClick={() => { tapFx(); fit(true); }}><Maximize size={19} /></button>
-        <button className="map-fab" aria-label="Satelit" onClick={() => { tapFx(); modeRef.current = modeRef.current === 'sat' ? null : 'sat'; setTiles(modeRef.current === 'sat' ? 'sat' : themeMode()); }}><LayersIcon size={19} /></button>
+        <button className="map-fab" aria-label="Satelit" onClick={() => { tapFx(); styleIdx = (styleIdx + 1) % STYLES.length; try { localStorage.setItem('app:mapStyle', STYLES[styleIdx]); } catch { /* ignore */ } setTiles(resolveMode()); }}><LayersIcon size={19} /></button>
       </div>
     </div>
   );

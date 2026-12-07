@@ -40,8 +40,13 @@ export default function PlanCanvas({ plan, editable = false, tool = 'select', se
     setSize({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
   }, []);
-  useEffect(() => { userMoved.current = false; }, [plan.id, fitKey]);
-  useEffect(() => { if (size.w && !userMoved.current) fit(); }, [plan.id, fitKey, size.w, size.h, (plan.rooms || []).length]);
+  const needFit = useRef(true);
+  useEffect(() => { userMoved.current = false; needFit.current = true; }, [plan.id, fitKey]);
+  useEffect(() => {
+    if (!size.w) return;
+    // editor: never jump on its own (only on open / "Pas layar"); viewer: keep fitted until the user pans
+    if (needFit.current || (!editable && !userMoved.current)) { needFit.current = false; fit(); }
+  }, [plan.id, fitKey, size.w, size.h, editable ? 0 : (plan.rooms || []).length]);
 
   const toWorld = (cx, cy) => {
     const r = box.current.getBoundingClientRect();
