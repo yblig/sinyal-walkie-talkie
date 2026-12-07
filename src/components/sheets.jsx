@@ -7,7 +7,7 @@ import { Avatar, Press, openSheet } from './ui.jsx';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { inviteCode, parseInviteCode } from '../lib/crypto.js';
 import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile } from '../service.js';
-import { copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
+import { copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, nameFromLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
 import { distM, fmtDist, timeAgo, mapsLink } from '../lib/location.js';
 import { nav } from '../nav.js';
 
@@ -58,19 +58,19 @@ export function JoinGroupSheet({ close, initial = '', auto = false }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { if (auto && initial) setTimeout(go, 250); }, []);
-  useEffect(() => { if (!initial) readClipboard().then(t => { if (parseInviteCode(t)) setCode(t.match(/SNY-[A-Za-z0-9_-]{43}/)[0]); }); }, []);
+  useEffect(() => { if (!initial) readClipboard().then(t => { if (parseInviteCode(t)) setCode(t.trim()); }); }, []);
   async function go() {
     const key = parseInviteCode(code);
     if (!key) { setErr('Kodenya nggak valid. Formatnya SNY-xxxx…'); sfx('error'); buzz('error'); return; }
     setBusy(true); setErr('');
     try {
-      const r = await joinWithKey(key);
+      const r = await joinWithKey(key, { name: nameFromLink(code) || undefined });
       sfx('success'); buzz('success');
-      toast(r.already ? 'Kamu udah ada di grup ini' : `Gabung ke ${S().groups[r.gid].name}`, 'ok');
+      toast(r.already ? 'Kamu udah ada di grup ini' : r.waiting && !nameFromLink(code) ? 'Udah gabung! Nama grup muncul pas anggota lain online' : `Gabung ke ${S().groups[r.gid].name}`, 'ok', 3200);
       close();
       nav.push('channel', { gid: r.gid });
     } catch (e) {
-      setErr(e.message === 'OFFLINE' ? 'Lagi offline. Cek internet dulu ya.' : 'Grup nggak ketemu. Pastikan kodenya benar dan server sama.');
+      setErr('Gagal gabung. Cek internet kamu terus coba lagi.');
       sfx('error'); buzz('error');
     } finally { setBusy(false); }
   }
@@ -94,14 +94,16 @@ export function openInvite(gid) { openSheet(InviteSheet, { gid }); }
 
 export function InviteSheet({ gid, close }) {
   const g = useStore(s => s.groups[gid]);
+  const conn = useStore(s => s.conn);
   const found = useStore(s => s.contacts.found);
   const members = useStore(s => s.members[gid] || EMPTY);
   const [qr, setQr] = useState('');
   const [sent, setSent] = useState({});
   const code = g ? inviteCode(g.key) : '';
-  useEffect(() => { if (code) QRCode.toDataURL(joinLink(code), { margin: 1, width: 360, color: { dark: '#0c100e', light: '#ffffff' } }).then(setQr); }, [code]);
+  useEffect(() => { if (code) QRCode.toDataURL(joinLink(code, g.name), { margin: 1, width: 360, color: { dark: '#0c100e', light: '#ffffff' } }).then(setQr); }, [code]);
   if (!g) return null;
-  const text = `Gabung grup "${g.name}" di Sinyal (walkie-talkie)\n\nTap link ini (iPhone/HP/laptop):\n${joinLink(code)}\n\nAtau di aplikasi Android: Gabung pakai kode → tempel\n${code}\n\nAPK Android: ${APP_URL}`;
+  const link = joinLink(code, g.name);
+  const text = `Gabung grup "${g.name}" di Sinyal (walkie-talkie)\n\nTap link ini (iPhone/HP/laptop):\n${link}\n\nAtau di aplikasi Android: Gabung pakai kode → tempel\n${code}\n\nAPK Android: ${APP_URL}`;
   const candidates = Object.values(found).filter(f => !members[f.uid]);
   async function invite(f) {
     tapFx();
@@ -113,7 +115,8 @@ export function InviteSheet({ gid, close }) {
   return (
     <>
       <h3>Undang ke {g.name}</h3>
-      <p className="muted" style={{ fontSize: 13.5, marginBottom: 14 }}>Siapa pun yang punya kode ini bisa gabung. Bagikan cuma ke orang yang kamu percaya.</p>
+      <p className="muted" style={{ fontSize: 13.5, marginBottom: 10 }}>Siapa pun yang punya kode ini bisa gabung. Bagikan cuma ke orang yang kamu percaya.</p>
+      {conn !== 'online' && <div className="card" style={{ padding: '10px 12px', marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, borderColor: 'color-mix(in srgb, var(--yellow) 50%, transparent)' }}><Loader2 size={16} className="spin" color="var(--yellow)" /> Lagi nyambung ke server… tetap buka app ini sampai tersambung.</div>}
       <div className="sheet-body">
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
           <div style={{ background: '#fff', borderRadius: 16, padding: 8, width: 132, height: 132, flexShrink: 0 }}>{qr && <img src={qr} width="116" height="116" alt="QR" />}</div>
@@ -122,7 +125,7 @@ export function InviteSheet({ gid, close }) {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-          <button className="btn secondary" style={{ flex: 1 }} onClick={async () => { tapFx(); await copyText(joinLink(code)); sfx('success'); toast('Link undangan disalin', 'ok'); }}><Copy size={17} /> Salin link</button>
+          <button className="btn secondary" style={{ flex: 1 }} onClick={async () => { tapFx(); await copyText(link); sfx('success'); toast('Link undangan disalin', 'ok'); }}><Copy size={17} /> Salin link</button>
           <button className="btn primary" style={{ flex: 1 }} onClick={async () => { tapFx(); const r = await shareText(text, 'Undangan Sinyal'); if (r === 'copied') toast('Teks undangan disalin', 'ok'); }}><Share2 size={17} /> Bagikan</button>
         </div>
         <div className="section-title"><UserPlus size={14} /> Dari kontak yang pakai Sinyal</div>

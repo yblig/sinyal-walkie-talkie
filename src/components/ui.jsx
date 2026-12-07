@@ -247,3 +247,21 @@ export function ContactsArt({ size = 160 }) {
     </svg>
   );
 }
+
+export function ConnBanner() {
+  const conn = useStore(s => s.conn);
+  const [show, setShow] = React.useState(false);
+  useEffect(() => {
+    if (conn === 'online') { setShow(false); return; }
+    const t = setTimeout(() => setShow(true), 4000);
+    return () => clearTimeout(t);
+  }, [conn]);
+  if (!show) return null;
+  return (
+    <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="card" style={{ margin: '0 16px 8px', padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center', fontSize: 13, borderColor: 'color-mix(in srgb, var(--yellow) 50%, transparent)' }}>
+      <span className={`conn ${conn}`}><i /></span>
+      <span style={{ flex: 1 }}>Belum nyambung ke server radio. Cek internet ya.</span>
+      <button className="btn secondary sm" onClick={() => { tapFx(); import('../service.js').then(m => m.reconnect()); }}>Coba lagi</button>
+    </motion.div>
+  );
+}

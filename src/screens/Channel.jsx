@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2 } from 'lucide-react';
 import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
-import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn } from '../components/ui.jsx';
+import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn, ConnBanner } from '../components/ui.jsx';
 import { openInvite, MemberSheet, LcdBadge } from '../components/sheets.jsx';
 import PTT from '../components/PTT.jsx';
 import MapView from '../components/MapView.jsx';
@@ -408,6 +408,8 @@ export default function Channel({ gid }) {
           { id: 'anggota', label: 'Tim', icon: <Users size={15} /> }
         ]} />
       </div>
+      <ConnBanner />
+      {g.unknown && <div className="card" style={{ margin: '0 16px 8px', padding: '10px 12px', fontSize: 13 }} >Kamu udah gabung. Nama grup & anggota muncul pas ada anggota lain yang online.</div>}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
         {tab === 'radio' && <RadioTab gid={gid} />}
         {tab === 'peta' && <MapTab gid={gid} />}

@@ -15,8 +15,11 @@ const T = {
   meta: gid => `${P}/g/${gid}/meta`,
   mem: (gid, uid) => `${P}/g/${gid}/mem/${uid}`,
   msg: (gid, id) => `${P}/g/${gid}/msg/${id}`,
-  plan: (gid, id) => `${P}/g/${gid}/plan/${id}`
+  plan: (gid, id) => `${P}/g/${gid}/plan/${id}`,
+  part: (gid, id, i) => `${P}/g/${gid}/part/${id}/${i}`,
+  sync: gid => `${P}/g/${gid}/sync`
 };
+const CHUNK = 36000; // bytes of base64 audio per MQTT message (public brokers drop ~100KB+)
 
 const keys = new Map();          // gid -> CryptoKey
 const syncUntil = new Map();     // gid -> ts (suppress "joined" toasts during initial sync)
@@ -53,7 +56,7 @@ export async function startServices() {
   net.onConnect(() => {
     net.publish(T.pres(me.uid), C.json.enc({ online: true, ts: Date.now() }), { retain: true });
     publishDirectory();
-    for (const gid of Object.keys(S().groups)) publishMember(gid);
+    for (const gid of Object.keys(S().groups)) { publishMeta(gid); publishMember(gid); requestSync(gid); }
   });
 
   net.subscribe(`${T.inbox(me.uid)}/+`, onInbox);
@@ -143,9 +146,30 @@ async function subscribeGroup(gid) {
     [T.meta(gid)]: (t, p) => onMeta(gid, p),
     [`${P}/g/${gid}/mem/+`]: (t, p) => onMember(gid, t.split('/').pop(), p),
     [`${P}/g/${gid}/msg/+`]: (t, p, pk) => onMsg(gid, t, p, pk),
-    [`${P}/g/${gid}/plan/+`]: (t, p) => onPlan(gid, t.split('/').pop(), p)
+    [`${P}/g/${gid}/plan/+`]: (t, p) => onPlan(gid, t.split('/').pop(), p),
+    [`${P}/g/${gid}/part/+/+`]: (t, p, pk) => onPart(gid, t, p, pk),
+    [T.sync(gid)]: (t, p) => onSync(gid, p)
   });
   for (const uid of Object.keys(S().members[gid] || {})) watchPres(uid);
+  requestSync(gid);
+}
+
+// ---- peer sync: anyone online re-publishes what they know, so a group never
+// depends on the broker keeping retained messages.
+async function requestSync(gid) {
+  const k = await gkey(gid);
+  if (!k || !S().profile) return;
+  net.publish(T.sync(gid), await C.seal(k, { type: 'sync', from: S().profile.uid, ts: Date.now() }), { qos: 0 });
+}
+const syncAnswered = new Map();
+async function onSync(gid, payload) {
+  if (!payload?.length) return;
+  const k = await gkey(gid);
+  const m = await C.unseal(k, payload);
+  if (!m || m.from === S().profile?.uid) return;
+  if (Date.now() - (syncAnswered.get(gid) || 0) < 4000) return;
+  syncAnswered.set(gid, Date.now());
+  setTimeout(() => { publishMeta(gid); publishMember(gid); }, 200 + Math.random() * 800);
 }
 
 function unsubscribeGroup(gid) {
@@ -173,8 +197,11 @@ export async function createGroup(name, color) {
 export async function publishMeta(gid) {
   const g = S().groups[gid], k = await gkey(gid);
   if (!g || !k) return;
+  if (g.unknown) return; // we never learnt the real name yet
   const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, ts: Date.now() });
-  net.publish(T.meta(gid), body, { retain: true });
+  const ok = await net.publish(T.meta(gid), body, { retain: true });
+  if (ok && S().groups[gid] && !S().groups[gid].synced) patchGroup(gid, { synced: true });
+  return ok;
 }
 
 export async function renameGroup(gid, name, color) {
@@ -182,27 +209,29 @@ export async function renameGroup(gid, name, color) {
   await publishMeta(gid);
 }
 
-// Join with an invite code. Resolves { gid } or throws 'NOT_FOUND' / 'ALREADY'.
+// Join with an invite code. The key itself proves membership, so we join even if
+// no one has answered yet; the name fills in when a member is online.
 export async function joinWithKey(keyB64, hint = {}) {
   const gid = await C.groupIdFromKey(keyB64);
   if (S().groups[gid]) return { gid, already: true };
   const k = await C.aesKeyFromRaw(keyB64);
+  keys.set(gid, k);
   const meta = await new Promise(resolve => {
     const topic = T.meta(gid);
-    const tm = setTimeout(() => { net.unsubscribe(topic); resolve(null); }, 8000);
+    const tm = setTimeout(() => { net.unsubscribe(topic); resolve(null); }, 5000);
     net.subscribe(topic, async (t, p) => {
       const m = p?.length ? await C.unseal(k, p) : null;
       if (m) { clearTimeout(tm); net.unsubscribe(topic); resolve(m); }
     });
+    // ask online members to re-send group info right away
+    C.seal(k, { type: 'sync', from: S().profile.uid, ts: Date.now() }).then(b => net.publish(T.sync(gid), b, { qos: 0 }));
   });
-  if (!meta && !hint.name) throw new Error(S().conn === 'online' ? 'NOT_FOUND' : 'OFFLINE');
   const m = meta || hint;
-  const g = { gid, key: keyB64, name: m.name || 'Grup', color: m.color || '#ff7a1a', createdBy: m.createdBy, createdAt: m.createdAt || Date.now(), joinedAt: Date.now(), unread: 0, lastTs: Date.now() };
+  const g = { gid, key: keyB64, name: m.name || 'Grup baru', color: m.color || '#ff7a1a', createdBy: m.createdBy, createdAt: m.createdAt || Date.now(), joinedAt: Date.now(), unread: 0, lastTs: Date.now(), unknown: !meta && !hint.name, synced: !!meta };
   set({ groups: { ...S().groups, [gid]: g } });
-  keys.set(gid, k);
   await subscribeGroup(gid);
   publishMember(gid);
-  return { gid };
+  return { gid, waiting: !meta };
 }
 
 export async function leaveGroup(gid) {
@@ -223,7 +252,7 @@ function onMeta(gid, payload) {
   gkey(gid).then(k => C.unseal(k, payload)).then(m => {
     if (!m) return;
     const g = S().groups[gid];
-    if (g && (g.name !== m.name || g.color !== m.color)) patchGroup(gid, { name: m.name, color: m.color, createdBy: m.createdBy });
+    if (g && (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color)) patchGroup(gid, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
   });
 }
 
@@ -293,7 +322,14 @@ export async function sendVoice(gid, { blob, dur, peaks, mime }) {
   await voiceStore.put(id, blob);
   addMessage(gid, { ...msg, heard: true, mine: true, status: 'sending' });
   patchGroup(gid, { lastTs: msg.ts, lastText: 'Kamu: pesan suara' });
-  const ok = await net.publish(T.msg(gid, id), await C.seal(k, { ...msg, audio }), { retain: true });
+  let ok;
+  if (audio.length <= CHUNK) ok = await net.publish(T.msg(gid, id), await C.seal(k, { ...msg, audio }), { retain: true });
+  else {
+    const parts = Math.ceil(audio.length / CHUNK);
+    const res = [];
+    for (let i = 0; i < parts; i++) res.push(net.publish(T.part(gid, id, i), await C.seal(k, { id, i, d: audio.slice(i * CHUNK, (i + 1) * CHUNK) }), { retain: true }));
+    ok = (await Promise.all(res)).every(Boolean) && await net.publish(T.msg(gid, id), await C.seal(k, { ...msg, parts }), { retain: true });
+  }
   patchMessage(gid, id, { status: ok ? 'sent' : 'failed' });
   return ok;
 }
@@ -307,15 +343,51 @@ export async function sendPing(gid, kind = 'ping') {
   await net.publish(T.msg(gid, id), await C.seal(k, msg), { retain: true });
 }
 
+const partBuf = new Map();   // id -> { parts: [], n, header, packet, topic }
+async function onPart(gid, topic, payload, packet) {
+  if (!payload?.length) return;
+  const k = await gkey(gid);
+  const p = await C.unseal(k, payload);
+  if (!p) return;
+  const e = partBuf.get(p.id) || { parts: [] };
+  e.parts[p.i] = p.d;
+  e.gid = gid;
+  partBuf.set(p.id, e);
+  if (e.header) tryAssemble(p.id);
+}
+function tryAssemble(id) {
+  const e = partBuf.get(id);
+  if (!e?.header) return;
+  const n = e.header.parts;
+  for (let i = 0; i < n; i++) if (e.parts[i] == null) return;
+  partBuf.delete(id);
+  handleMsg(e.gid, e.topic, { ...e.header, audio: e.parts.join('') }, e.packet);
+}
+
 async function onMsg(gid, topic, payload, packet) {
   if (!payload?.length) return;
   const k = await gkey(gid);
   const m = await C.unseal(k, payload);
   if (!m) return;
-  if (Date.now() - m.ts > TTL) { if (packet?.retain) net.clear(topic); return; }
+  if (Date.now() - m.ts > TTL) {
+    if (packet?.retain) { net.clear(topic); for (let i = 0; i < (m.parts || 0); i++) net.clear(T.part(gid, m.id, i)); }
+    return;
+  }
+  if (S().messages[gid]?.some(x => x.id === m.id)) return;
+  if (m.parts) {
+    const e = partBuf.get(m.id) || { parts: [] };
+    Object.assign(e, { header: m, topic, packet, gid });
+    partBuf.set(m.id, e);
+    tryAssemble(m.id);
+    return;
+  }
+  return handleMsg(gid, topic, m, packet);
+}
+
+async function handleMsg(gid, topic, m, packet) {
   if (S().messages[gid]?.some(x => x.id === m.id)) return;
   const mine = m.from === S().profile.uid;
-  const { audio, ...meta } = m;
+  const { audio, parts: _parts, ...meta } = m;
   if (m.type === 'voice' && audio) await voiceStore.put(m.id, C.b64ToBlob(audio, m.mime));
   const fresh = !packet?.retain || Date.now() - m.ts < 90000;
   const added = addMessage(gid, { ...meta, mine, heard: mine || !fresh ? mine : false });

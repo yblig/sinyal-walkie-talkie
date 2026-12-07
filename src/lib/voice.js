@@ -33,7 +33,7 @@ function pickMime() {
 export async function startRecording({ onLevel, onAutoStop } = {}) {
   const s = await ensureMic();
   const mime = pickMime();
-  const rec = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 });
+  const rec = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 20000 } : { audioBitsPerSecond: 20000 });
   const chunks = [];
   rec.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
   const ctx = audio.ctx;

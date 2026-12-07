@@ -2,7 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Plus, KeyRound, Users, Mic, Mail, Check, X, Lock } from 'lucide-react';
 import { useStore, isOnline, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
-import { Conn, Empty, Logo, RadioArt, openSheet, Avatar, Press } from '../components/ui.jsx';
+import { Conn, Empty, Logo, RadioArt, openSheet, Avatar, Press, ConnBanner } from '../components/ui.jsx';
 import { CreateGroupSheet, JoinGroupSheet, LcdBadge } from '../components/sheets.jsx';
 import { frequency, acceptInvite, declineInvite } from '../service.js';
 import { timeAgo } from '../lib/location.js';
@@ -91,6 +91,7 @@ export default function Channels() {
         <div className="title"><h1>Kanal</h1><div className="sub"><Conn /></div></div>
         <button className="icon-btn" onClick={() => { tapFx(); openSheet(JoinGroupSheet); }} aria-label="Gabung"><KeyRound size={20} /></button>
       </div>
+      <ConnBanner />
       <div className="scroll tab-pad">
         <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
           <InstallHint />
