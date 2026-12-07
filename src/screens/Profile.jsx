@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
+import { BatteryCharging, Smartphone, Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
 import { useStore, S, set, setSetting, toast, DEFAULT_SETTINGS } from '../store.js';
 import { Avatar, Toggle, openSheet, confirmDialog, Press, Conn, Logo } from '../components/ui.jsx';
 import { EditProfileSheet } from '../components/sheets.jsx';
@@ -11,6 +11,8 @@ import { storage } from '../lib/storage.js';
 import { clear as idbClear } from 'idb-keyval';
 import { sfx, tapFx } from '../lib/sfx.js';
 import { startRoomLoop, stopRoomLoop } from '../lib/rooms.js';
+import { keepAliveSupported, batteryExempt, requestBatteryExemption } from '../lib/keepalive.js';
+import { useEffect } from 'react';
 
 function Row({ icon: Icon, color = 'var(--text2)', bg = 'var(--surface2)', title, sub, right, onClick }) {
   const C = onClick ? Press : 'div';
@@ -84,6 +86,8 @@ export default function Profile() {
   const myLoc = useStore(s => s.myLoc);
   const locStatus = useStore(s => s.locStatus);
   const groups = useStore(s => Object.keys(s.groups).length);
+  const [exempt, setExempt] = useState(true);
+  useEffect(() => { batteryExempt().then(setExempt); const t = setInterval(() => batteryExempt().then(setExempt), 4000); return () => clearInterval(t); }, []);
 
   const toggle = (k, after) => v => { setSetting(k, v); after?.(v); };
 
@@ -118,6 +122,14 @@ export default function Profile() {
               right={<Toggle on={st.shareLocation} onChange={toggle('shareLocation', v => { v ? startLocation() : stopLocation(); setTimeout(() => Object.keys(S().groups).forEach(publishMember), 100); })} />} />
             <Row icon={Crosshair} title="Akurasi tinggi" sub="GPS + Wi-Fi + sensor, paling presisi (lebih boros baterai)" right={<Toggle on={st.highAccuracy} onChange={toggle('highAccuracy', () => restartLocation())} />} />
             <Row icon={DoorOpen} title="Deteksi ruangan" sub="Tebak ruangan dari sinyal Wi-Fi denah kamu" right={<Toggle on={st.roomDetect} onChange={toggle('roomDetect', v => (v ? startRoomLoop() : stopRoomLoop()))} />} />
+          </div>
+
+          <div className="section-title">Latar belakang</div>
+          <div className="list">
+            {keepAliveSupported ? <>
+              <Row icon={Smartphone} color="var(--green)" bg="var(--green-soft)" title="Tetap aktif pas app ditutup" sub="Pesan & lokasi tetap jalan. Ada notifikasi “Sinyal aktif”." right={<Toggle on={st.background} onChange={toggle('background')} />} />
+              {!exempt && <Row icon={BatteryCharging} color="var(--yellow)" bg="color-mix(in srgb, var(--yellow) 15%, transparent)" title="Matikan penghemat baterai buat Sinyal" sub="Biar HP nggak matiin radio pas layar mati" right={<ChevronRight size={18} className="muted" />} onClick={requestBatteryExemption} />}
+            </> : <Row icon={Smartphone} title="Di browser, Sinyal cuma jalan pas web dibuka" sub="Lokasi terakhir kamu tetap kesimpen buat grup. Buat jalan di latar, pakai APK Android." />}
           </div>
 
           <div className="section-title">Radio</div>

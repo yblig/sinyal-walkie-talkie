@@ -6,6 +6,7 @@ import { voiceStore, player } from './lib/voice.js';
 import { sfx, buzz } from './lib/sfx.js';
 import { notify } from './lib/device.js';
 import { distM, onLocation, getTrail } from './lib/location.js';
+import { cloudGet, cloudPut, cloudList } from './lib/cloud.js';
 
 const TTL = 24 * 3600 * 1000;
 const T = {
@@ -56,7 +57,7 @@ export async function startServices() {
   net.onConnect(() => {
     net.publish(T.pres(me.uid), C.json.enc({ online: true, ts: Date.now() }), { retain: true });
     publishDirectory();
-    for (const gid of Object.keys(S().groups)) { publishMeta(gid); publishMember(gid); requestSync(gid); }
+    for (const gid of Object.keys(S().groups)) { publishMeta(gid); publishMember(gid); requestSync(gid); pullCloud(gid); pushRosterCard(gid); }
   });
 
   net.subscribe(`${T.inbox(me.uid)}/+`, onInbox);
@@ -152,6 +153,7 @@ async function subscribeGroup(gid) {
   });
   for (const uid of Object.keys(S().members[gid] || {})) watchPres(uid);
   requestSync(gid);
+  pullCloud(gid);
 }
 
 // ---- peer sync: anyone online re-publishes what they know, so a group never
@@ -169,7 +171,10 @@ async function onSync(gid, payload) {
   if (!m || m.from === S().profile?.uid) return;
   if (Date.now() - (syncAnswered.get(gid) || 0) < 4000) return;
   syncAnswered.set(gid, Date.now());
-  setTimeout(() => { publishMeta(gid); publishMember(gid); }, 200 + Math.random() * 800);
+  setTimeout(() => {
+    publishMeta(gid); publishMember(gid);
+    for (const p of Object.values(S().plans)) if (p.gid === gid) publishPlan(p);
+  }, 200 + Math.random() * 800);
 }
 
 function unsubscribeGroup(gid) {
@@ -189,8 +194,9 @@ export async function createGroup(name, color) {
   const g = { gid, key, name: name.trim(), color, createdBy: me.uid, createdAt: Date.now(), joinedAt: Date.now(), unread: 0, lastTs: Date.now() };
   set({ groups: { ...S().groups, [gid]: g } });
   await subscribeGroup(gid);
-  await publishMeta(gid);
+  publishMeta(gid);           // don't wait: works offline, goes out when connected
   publishMember(gid);
+  pushRosterCard(gid, true);
   return gid;
 }
 
@@ -201,6 +207,8 @@ export async function publishMeta(gid) {
   const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, ts: Date.now() });
   const ok = await net.publish(T.meta(gid), body, { retain: true });
   if (ok && S().groups[gid] && !S().groups[gid].synced) patchGroup(gid, { synced: true });
+  const sig = g.name + '|' + g.color;
+  if (S().groups[gid]?.cloudMeta !== sig && await cloudPut(`g/${gid}/meta`, body)) patchGroup(gid, { cloudMeta: sig });
   return ok;
 }
 
@@ -225,12 +233,16 @@ export async function joinWithKey(keyB64, hint = {}) {
     });
     // ask online members to re-send group info right away
     C.seal(k, { type: 'sync', from: S().profile.uid, ts: Date.now() }).then(b => net.publish(T.sync(gid), b, { qos: 0 }));
+    // and check the durable store (works even when nobody is online)
+    cloudGet(`g/${gid}/meta`).then(b => b && C.unseal(k, b)).then(m => { if (m) { clearTimeout(tm); net.unsubscribe(topic); resolve(m); } }).catch(() => {});
   });
   const m = meta || hint;
   const g = { gid, key: keyB64, name: m.name || 'Grup baru', color: m.color || '#ff7a1a', createdBy: m.createdBy, createdAt: m.createdAt || Date.now(), joinedAt: Date.now(), unread: 0, lastTs: Date.now(), unknown: !meta && !hint.name, synced: !!meta };
   set({ groups: { ...S().groups, [gid]: g } });
   await subscribeGroup(gid);
   publishMember(gid);
+  pushRosterCard(gid, true);
+  if (!meta) setTimeout(() => pullCloud(gid, true), 4000);
   return { gid, waiting: !meta };
 }
 
@@ -247,13 +259,13 @@ export async function leaveGroup(gid) {
   set({ groups, members, messages, plans });
 }
 
+function applyMeta(gid, m) {
+  const g = S().groups[gid];
+  if (g && (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color)) patchGroup(gid, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
+}
 function onMeta(gid, payload) {
   if (!payload?.length) return;
-  gkey(gid).then(k => C.unseal(k, payload)).then(m => {
-    if (!m) return;
-    const g = S().groups[gid];
-    if (g && (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color)) patchGroup(gid, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
-  });
+  gkey(gid).then(k => C.unseal(k, payload)).then(m => { if (m) applyMeta(gid, m); });
 }
 
 // ------------------------------------------------------------------ members
@@ -421,17 +433,101 @@ function expireLocal() {
 }
 
 // ------------------------------------------------------------------ floor plans
-export async function savePlan(plan) {
-  const p = { ...plan, updatedAt: Date.now(), by: S().profile.uid };
-  set({ plans: { ...S().plans, [p.id]: p } });
+// keep plans small enough for public brokers (~100KB per message)
+function compactPlan(p) {
+  const rooms = (p.rooms || []).map(r => ({ ...r, samples: (r.samples || []).slice(-16) }));
+  let out = { ...p, rooms };
+  let guard = 0;
+  while (JSON.stringify(out).length > 80000 && guard++ < 20) {
+    out = { ...out, rooms: out.rooms.map(r => ({ ...r, samples: r.samples.slice(Math.ceil(r.samples.length * 0.25)) })) };
+  }
+  return out;
+}
+
+async function publishPlan(p) {
   const k = await gkey(p.gid);
-  if (k) net.publish(T.plan(p.gid, p.id), await C.seal(k, p), { retain: true });
+  if (k) net.publish(T.plan(p.gid, p.id), await C.seal(k, compactPlan(p)), { retain: true });
+}
+
+export async function savePlan(plan) {
+  const p = compactPlan({ ...plan, updatedAt: Date.now(), by: S().profile.uid });
+  set({ plans: { ...S().plans, [p.id]: p } });
+  publishPlan(p);
+  scheduleCloudPlans(p.gid);
   return p;
 }
+
+// ---- durable store sync (meta, floor plans, roster)
+const cloudPlanT = new Map();
+function scheduleCloudPlans(gid) {
+  clearTimeout(cloudPlanT.get(gid));
+  cloudPlanT.set(gid, setTimeout(() => pushCloudPlans(gid), 5000));
+}
+function mergePlanMaps(a = {}, b = {}) {
+  const out = { ...a };
+  for (const [id, p] of Object.entries(b)) {
+    const o = out[id];
+    if (!o || (p.updatedAt || 0) > (o.updatedAt || 0)) out[id] = o && !p.deleted && !o.deleted ? { ...p, rooms: mergeRooms(o.rooms, p.rooms) } : p;
+  }
+  return out;
+}
+async function pushCloudPlans(gid) {
+  const k = await gkey(gid);
+  if (!k) return;
+  const remoteBytes = await cloudGet(`g/${gid}/plans`);
+  const remote = remoteBytes ? (await C.unseal(k, remoteBytes))?.plans || {} : {};
+  const mine = Object.fromEntries(Object.entries(S().plans).filter(([, p]) => p.gid === gid));
+  for (const id of deletedPlans.get(gid) || []) mine[id] = { id, gid, deleted: true, updatedAt: Date.now() };
+  const merged = mergePlanMaps(remote, mine);
+  for (const id of Object.keys(merged)) if (!merged[id].deleted) merged[id] = compactPlan(merged[id]);
+  await cloudPut(`g/${gid}/plans`, await C.seal(k, { plans: merged }));
+  deletedPlans.delete(gid);
+}
+const deletedPlans = new Map();
+const pulled = new Map();
+export async function pullCloud(gid, force = false) {
+  if (!force && Date.now() - (pulled.get(gid) || 0) < 5 * 60000) return;
+  pulled.set(gid, Date.now());
+  const k = await gkey(gid);
+  if (!k) return;
+  const [metaB, plansB, roster] = await Promise.all([cloudGet(`g/${gid}/meta`), cloudGet(`g/${gid}/plans`), cloudList(`g/${gid}/m/`)]);
+  if (metaB) { const m = await C.unseal(k, metaB); if (m) applyMeta(gid, m); }
+  if (plansB) {
+    const remote = (await C.unseal(k, plansB))?.plans || {};
+    const cur = { ...S().plans };
+    let changed = false;
+    for (const [id, p] of Object.entries(remote)) {
+      const o = cur[id];
+      if (p.deleted) { if (o && (o.updatedAt || 0) <= p.updatedAt) { delete cur[id]; changed = true; } continue; }
+      if (!o || (p.updatedAt || 0) > (o.updatedAt || 0)) { cur[id] = { ...p, gid, rooms: mergeRooms(o?.rooms, p.rooms) }; changed = true; }
+    }
+    if (changed) set({ plans: cur });
+  }
+  for (const { bytes } of roster) {
+    const c = await C.unseal(k, bytes);
+    if (!c?.uid || c.uid === S().profile.uid) continue;
+    const cur = S().members[gid]?.[c.uid];
+    if (!cur || (cur.cloud && (c.ts || 0) > (cur.ts || 0))) { setMember(gid, c.uid, { ...cur, ...c, cloud: true }); watchPres(c.uid); }
+  }
+}
+// my roster card in the durable store: name, phone, last location (throttled)
+const rosterAt = new Map();
+export async function pushRosterCard(gid, force = false) {
+  const last = rosterAt.get(gid);
+  const loc = S().myLoc;
+  if (!force && last && Date.now() - last.at < 30 * 60000 && (!loc || !last.loc || distM(loc, last.loc) < 150)) return;
+  const k = await gkey(gid);
+  if (!k || !S().profile) return;
+  const card = { ...myCard(), trail: [] };
+  if (await cloudPut(`g/${gid}/m/${S().profile.uid}`, await C.seal(k, card))) rosterAt.set(gid, { at: Date.now(), loc });
+}
+export function pushAllRoster(force = false) { for (const gid of Object.keys(S().groups)) pushRosterCard(gid, force); }
 
 export async function deletePlan(plan) {
   const { [plan.id]: _x, ...rest } = S().plans;
   set({ plans: rest });
+  deletedPlans.set(plan.gid, [...(deletedPlans.get(plan.gid) || []), plan.id]);
+  scheduleCloudPlans(plan.gid);
   await net.clear(T.plan(plan.gid, plan.id));
   const r = S().myRoom;
   if (r.manual?.planId === plan.id || r.detected?.planId === plan.id) set({ myRoom: { mode: 'auto', manual: null, detected: null } });
@@ -505,7 +601,7 @@ export async function createProfile({ name, phone, color }) {
   const old = S().profile;
   set({ identity, profile: { uid, name: name.trim(), phone, color, phoneHash } });
   if (old?.phoneHash && old.phoneHash !== phoneHash) net.clear(T.dir(old.phoneHash));
-  if (started) { publishDirectory(); for (const gid of Object.keys(S().groups)) publishMember(gid); }
+  if (started) { publishDirectory(); for (const gid of Object.keys(S().groups)) { publishMember(gid); pushRosterCard(gid, true); } }
 }
 
 export async function wipeAll() {

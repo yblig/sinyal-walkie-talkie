@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS = {
   sfx: true,
   haptics: true,
   beeps: true,
-  stride: 0.68
+  stride: 0.68,
+  background: true
 };
 
 const PERSIST = ['profile', 'identity', 'groups', 'members', 'messages', 'settings', 'contacts', 'invites', 'plans', 'myRoom', 'onboarded'];
@@ -112,6 +113,7 @@ export function isOnline(uid, card) {
   const p = S().pres[uid];
   if (uid === S().profile?.uid) return S().conn === 'online';
   if (p && p.online === false && p.ts >= (card?.ts || 0) - 2000) return false;
+  if (card?.cloud) return !!(p && p.online && Date.now() - p.ts < 10 * 60000);
   return !!card && Date.now() - card.ts < 75000;
 }
 

@@ -10,7 +10,9 @@ import { Layers, Toasts, closeTop, openSheet } from './components/ui.jsx';
 import { JoinGroupSheet } from './components/sheets.jsx';
 import { takePendingJoin } from './lib/device.js';
 import { tapFx } from './lib/sfx.js';
-import { startServices, publishMember, reconnect, net } from './service.js';
+import { startServices, publishMember, reconnect, net, pushAllRoster, pullCloud } from './service.js';
+import { syncKeepAlive } from './lib/keepalive.js';
+import { useStore as useStoreRaw } from './store.js';
 import { startLocation, initBattery } from './lib/location.js';
 import { startRoomLoop } from './lib/rooms.js';
 import Onboarding from './screens/Onboarding.jsx';
@@ -85,9 +87,22 @@ function Main() {
     });
     native.onResume(() => {
       if (net.status !== 'online') reconnect();
-      for (const gid of Object.keys(S().groups)) publishMember(gid);
+      for (const gid of Object.keys(S().groups)) { publishMember(gid); pullCloud(gid); }
     });
-    return offBack;
+    // leave a durable "last seen here" for the group before the OS may suspend us
+    native.onPause(() => pushAllRoster());
+    syncKeepAlive();
+    // one-time nudge (Android): allow running with the screen off
+    setTimeout(async () => {
+      const { keepAliveSupported, batteryExempt, requestBatteryExemption } = await import('./lib/keepalive.js');
+      const { storage } = await import('./lib/storage.js');
+      const { confirmDialog } = await import('./components/ui.jsx');
+      if (!keepAliveSupported || storage.get('askedBattery', false) || !Object.keys(S().groups).length || await batteryExempt()) return;
+      storage.set('askedBattery', true);
+      if (await confirmDialog({ title: 'Biar radio tetap nyala', text: 'Izinin Sinyal jalan tanpa penghemat baterai, biar pesan dan lokasi tetap nyampe pas layar mati.', ok: 'Izinkan', cancel: 'Nanti' })) requestBatteryExemption();
+    }, 2500);
+    const unsub = useStoreRaw.subscribe((st, pv) => { if (st.settings.background !== pv.settings.background || Object.keys(st.groups).length !== Object.keys(pv.groups).length) syncKeepAlive(); });
+    return () => { offBack(); unsub(); };
   }, []);
   const TabScreen = { kanal: Channels, peta: WorldMap, kontak: ContactsScreen, profil: Profile }[tab];
   return (

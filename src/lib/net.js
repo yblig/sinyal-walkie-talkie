@@ -38,7 +38,7 @@ class Net {
     this.disconnect();
     this.setStatus('connecting');
     const c = mqtt.connect(url, {
-      clientId, clean: true, keepalive: 20, reconnectPeriod: 3000, connectTimeout: 12000,
+      clientId, clean: true, keepalive: 50, reconnectPeriod: 3000, connectTimeout: 12000,
       protocolVersion: 4, resubscribe: false, will
     });
     this.client = c;
