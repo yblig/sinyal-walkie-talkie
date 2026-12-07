@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Pause, Bell, Siren, MapPin, Lock, CheckCheck, Clock3, BatteryLow, Flag, Navigation, ShieldCheck, ShieldAlert, Send, Keyboard, Ear, Copy, Trash2, Phone, LogIn, LogOut, X } from 'lucide-react';
-import { useStore, S, set, setSetting, toast } from '../store.js';
+import { useStore, S, set, setSetting, toast, EMPTY } from '../store.js';
 import { Avatar, Press, openSheet } from './ui.jsx';
 import { player, fmtDur } from '../lib/voice.js';
 import { sendMsg, reactMsg, unsendMsg } from '../service.js';
@@ -129,7 +129,7 @@ function CheckinBubble({ m, gid }) {
 }
 
 function RollcallCard({ m, gid }) {
-  const members = useStore(s => s.members[gid] || {});
+  const members = useStore(s => s.members[gid] || EMPTY);
   const me = S().profile.uid;
   const ans = { [m.from]: { ok: true, name: m.name }, ...(m.answers || {}) };
   const total = Object.keys(members).length;

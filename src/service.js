@@ -78,6 +78,7 @@ export async function startServices() {
   onLocation(loc => {
     const moved = distM(loc, lastPushLoc);
     const since = Date.now() - lastPushAt;
+    if (fastMode.size) { if (since > 2000) pushAllMembers(); return; }   // live games: near real-time
     if ((moved > Math.max(4, loc.acc * 0.6) && since > 3000) || since > 15000) pushAllMembers();
   });
   let lastRoom = null;
@@ -151,7 +152,10 @@ async function subscribeGroup(gid) {
     [`${P}/g/${gid}/msg/+`]: (t, p, pk) => onMsg(gid, t, p, pk),
     [`${P}/g/${gid}/plan/+`]: (t, p) => onPlan(gid, t.split('/').pop(), p),
     [`${P}/g/${gid}/part/+/+`]: (t, p, pk) => onPart(gid, t, p, pk),
-    [T.sync(gid)]: (t, p) => onSync(gid, p)
+    [T.sync(gid)]: (t, p) => onSync(gid, p),
+    [`${P}/g/${gid}/game`]: (t, p) => gameIn(gid, 'game', p),
+    [`${P}/g/${gid}/gact`]: (t, p) => gameIn(gid, 'gact', p),
+    [`${P}/g/${gid}/gfx`]: (t, p) => gameIn(gid, 'gfx', p)
   });
   for (const uid of Object.keys(S().members[gid] || {})) watchPres(uid);
   requestSync(gid);
@@ -769,3 +773,23 @@ export async function ensurePlan(gid, name = 'Rumah') {
   if (existing.length) return existing[0];
   return savePlan({ id: C.randId(6), gid, name, w: 12, h: 10, rooms: [] });
 }
+
+// ------------------------------------------------------------------ games transport
+// Game engine plugs in here: encrypted per-group topics game (state, retained), gact (actions), gfx (effects).
+export const gameHooks = { onState: null, onAction: null, onFx: null };
+export const fastMode = new Set();     // gids with a live game → faster location updates
+async function gameIn(gid, kind, payload) {
+  if (!payload?.length) { if (kind === 'game') gameHooks.onState?.(gid, null); return; }
+  const k = await gkey(gid);
+  const m = await C.unseal(k, payload);
+  if (!m) return;
+  if (kind === 'game') gameHooks.onState?.(gid, m);
+  else if (kind === 'gact') gameHooks.onAction?.(gid, m);
+  else gameHooks.onFx?.(gid, m);
+}
+export async function gamePublish(gid, kind, obj) {
+  const k = await gkey(gid);
+  if (!k) return false;
+  return net.publish(`${P}/g/${gid}/${kind}`, await C.seal(k, obj), { retain: kind === 'game', qos: 1 });
+}
+export const gameClear = gid => net.clear(`${P}/g/${gid}/game`);

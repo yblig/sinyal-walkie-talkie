@@ -413,3 +413,44 @@ button.row:active { background: var(--surface2); }
 .simple .ptt-hint { font-size: 15px; font-weight: 600; color: var(--text2); }
 .simple .deck-side { width: 64px; height: 64px; }
 .simple .tabbar button { font-size: 12.5px; }
+
+/* ---------- games */
+.game-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 4px; }
+.game-card { padding: 14px; display: flex; flex-direction: column; gap: 6px; min-height: 210px; background: linear-gradient(160deg, color-mix(in srgb, var(--gc) 18%, var(--surface)), var(--surface) 60%); border-color: color-mix(in srgb, var(--gc) 35%, var(--line)); }
+.game-card b { font-family: var(--display); font-size: 17px; }
+.game-card p { font-size: 12.5px; color: var(--text2); line-height: 1.4; }
+.game-emoji { font-size: 38px; line-height: 1; }
+.game-card-btns { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+.game-card .btn.sm { padding: 0 8px; font-size: 13px; width: 100%; }
+.how-list { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.45; margin: 8px 0 0; }
+.skill-ico { width: 36px; height: 36px; border-radius: 11px; background: var(--surface2); display: grid; place-items: center; font-size: 20px; flex-shrink: 0; }
+.chip-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.game-live { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.game-hud { display: flex; align-items: center; gap: 8px; padding: 0 14px 8px; }
+.role-chip { height: 34px; padding: 0 12px; border-radius: 17px; background: color-mix(in srgb, var(--gc) 22%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gc) 45%, transparent); font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.game-timer { flex: 1; text-align: center; font-family: var(--mono); font-size: 24px; font-weight: 700; display: flex; flex-direction: column; line-height: 1; }
+.game-timer small { font-family: var(--font); font-size: 10.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.game-timer.big { font-size: 64px; flex: none; }
+.game-map { flex: 1; min-height: 0; position: relative; display: flex; }
+.game-info { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 600; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--line2); border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-sm); }
+.dir-arrow { display: inline-block; font-weight: 900; color: var(--primary); }
+.game-banner { margin: 0 14px 8px; padding: 10px 12px; border-radius: 14px; background: var(--cyan-soft); color: var(--cyan); font-weight: 700; font-size: 13.5px; }
+.game-banner.danger { background: var(--danger); color: #fff; }
+.blindfold { position: absolute; inset: 0; z-index: 700; background: #000; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 20px; }
+.blindfold p { color: #aaa; }
+.game-bottom { padding: 10px 14px calc(var(--bottom) + 10px); display: flex; flex-direction: column; gap: 8px; background: var(--surface); border-top: 1px solid var(--line2); }
+.skill-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.skill { position: relative; overflow: hidden; flex: 1; min-width: 64px; height: 64px; border-radius: 16px; background: var(--surface2); border: 1px solid var(--line2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.skill:active { transform: scale(.94); }
+.skill:disabled { opacity: .8; }
+.skill .skill-ico { width: auto; height: auto; background: none; font-size: 24px; }
+.skill-name { font-size: 11px; font-weight: 700; color: var(--text2); position: relative; z-index: 1; }
+.skill-cd { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.45); z-index: 0; }
+.game-act { height: 56px; font-size: 17px; font-weight: 800; }
+.game-log { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+.result-hero { padding: 22px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; color: var(--gc); background: linear-gradient(160deg, color-mix(in srgb, var(--gc) 22%, var(--surface)), var(--surface)); }
+.result-hero h2 { font-size: 26px; color: var(--text); }
+@media (orientation: landscape) and (max-height: 600px) {
+  .game-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .game-live { flex-direction: column; }
+}

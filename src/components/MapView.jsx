@@ -35,10 +35,10 @@ function markerHtml(card, online, talking) {
 }
 
 // people: [{ key, uid, gid, card }]
-export default function MapView({ people, onSelect, fitKey, places = [], meet = null, onLongPress }) {
+export default function MapView({ people, onSelect, fitKey, places = [], meet = null, onLongPress, extras = [], noMe = false, noTrails = false }) {
   const box = useRef(null);
   const mapRef = useRef(null);
-  const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null, places: [], meet: null, myTrail: null });
+  const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null, places: [], meet: null, myTrail: null, extras: [] });
   const [showTrail, setShowTrail] = React.useState(false);
   const lpRef = useRef(onLongPress); lpRef.current = onLongPress;
   const myLoc = useStore(s => s.myLoc);
@@ -91,7 +91,7 @@ export default function MapView({ people, onSelect, fitKey, places = [], meet = 
         if (m._html !== html) m.setIcon(L.divIcon({ html, className: '', iconSize: [46, 46], iconAnchor: [23, 53] }));
       }
       m._html = html;
-      const tr = (p.card.trail || []).map(t => [t[0], t[1]]);
+      const tr = noTrails ? [] : (p.card.trail || []).map(t => [t[0], t[1]]);
       if (tr.length > 1) {
         tr.push(ll);
         let pl = l.trails.get(p.key);
@@ -136,6 +136,19 @@ export default function MapView({ people, onSelect, fitKey, places = [], meet = 
     if (l.meet) { map.removeLayer(l.meet); l.meet = null; }
     if (meet) l.meet = L.marker([meet.lat, meet.lng], { icon: L.divIcon({ html: `<div class="meet-flag"><span>🚩</span><b>${esc(meet.label || 'Titik kumpul')}</b></div>`, className: '', iconSize: [30, 30], iconAnchor: [8, 30] }), zIndexOffset: 400 }).addTo(map);
   }, [JSON.stringify(places), JSON.stringify(meet)]);
+
+  // game overlays (area, zone, reveals…)
+  useEffect(() => {
+    const map = mapRef.current, l = layer.current;
+    if (!map) return;
+    l.extras.forEach(x => map.removeLayer(x));
+    l.extras = [];
+    for (const e of extras) {
+      l.extras.push(L.circle([e.lat, e.lng], { radius: e.r, color: e.color, weight: e.dash ? 2 : 2.5, dashArray: e.dash ? '6 8' : null, fillOpacity: e.fill ?? (e.dash ? 0.03 : 0.18) }).addTo(map));
+      if (e.label) l.extras.push(L.marker([e.labelTop ? e.lat + e.r / 111320 : e.lat, e.lng], { icon: L.divIcon({ html: `<div class="place-lbl" style="color:${e.color}">${esc(e.label)}</div>`, className: '', iconSize: [0, 0] }), interactive: false }).addTo(map));
+    }
+    if (!fitted.current && extras.length && !l.markers.size) { const a = extras[0]; map.setView([a.lat, a.lng], 17); fitted.current = true; }
+  }, [JSON.stringify(extras)]);
 
   // my own breadcrumb trail
   useEffect(() => {

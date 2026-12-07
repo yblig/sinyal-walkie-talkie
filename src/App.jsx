@@ -26,6 +26,7 @@ import RoomWizard from './screens/RoomWizard.jsx';
 import InviteWatcher from './screens/InviteWatcher.jsx';
 import { SosOverlay, AlertOverlay, RollcallBanner } from './components/Safety.jsx';
 import { initShake } from './lib/shake.js';
+import './game/engine.js';
 
 
 const SCREENS = { channel: Channel, plan: PlanEditor, wizard: RoomWizard };

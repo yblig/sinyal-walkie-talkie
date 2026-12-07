@@ -13,6 +13,8 @@ import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
 import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
 import { setActiveGroup, sendPing, sendMsg, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
 import { FeedList, Composer } from '../components/Feed.jsx';
+import GameTab from '../game/GameTab.jsx';
+import { useGame } from '../game/engine.js';
 import { distM, fmtDist, timeAgo, fmtCoord } from '../lib/location.js';
 import { randId } from '../lib/crypto.js';
 import { wifiAvailable, teachCurrent, resetHistory, ROOM_TYPES } from '../lib/rooms.js';
@@ -385,6 +387,7 @@ export default function Channel({ gid }) {
   const g = useStore(s => s.groups[gid]);
   const [tab, setTab] = useState('radio');
   const simple = useStore(s => s.settings.simple);
+  const gameLive = useGame(s => !!s.games[gid] && s.games[gid].phase !== 'end');
   const people = usePeople(gid);
   useEffect(() => { setActiveGroup(gid); return () => setActiveGroup(null); }, [gid]);
   useEffect(() => { if (g) setActiveGroup(gid); }, [g?.unread]);
@@ -406,6 +409,7 @@ export default function Channel({ gid }) {
           { id: 'radio', label: 'Radio', icon: <RadioIcon size={15} /> },
           { id: 'peta', label: 'Peta', icon: <MapIcon size={15} /> },
           ...(simple ? [] : [{ id: 'denah', label: 'Denah', icon: <LayoutGrid size={15} /> }]),
+          { id: 'main', label: 'Main', icon: <span style={{ fontSize: 14 }}>🎮</span>, badge: gameLive && tab !== 'main' ? '!' : null },
           { id: 'anggota', label: 'Tim', icon: <Users size={15} /> }
         ]} />
       </div>
@@ -416,6 +420,7 @@ export default function Channel({ gid }) {
         {tab === 'peta' && <MapTab gid={gid} />}
         {tab === 'denah' && <PlanTab gid={gid} />}
         {tab === 'anggota' && <MembersTab gid={gid} />}
+        {tab === 'main' && <GameTab gid={gid} />}
       </div>
     </>
   );
