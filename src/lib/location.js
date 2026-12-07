@@ -1,0 +1,111 @@
+// High-accuracy GPS with smoothing. Uses the fused provider on Android (Capacitor
+// Geolocation) and navigator.geolocation in browsers.
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
+import { S, set } from '../store.js';
+
+let watchId = null;
+let recent = [];        // raw fixes { lat, lng, acc, ts }
+let listeners = new Set();
+export const onLocation = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+
+export function distM(a, b) {
+  if (!a || !b) return Infinity;
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+
+export function fmtDist(m) {
+  if (!isFinite(m)) return '';
+  if (m < 1000) return `${Math.round(m)} m`;
+  return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
+}
+
+// Weighted average of fixes from the last 20 s that agree with the newest fix.
+// Inverse-variance weights make a good fix dominate; standing still converges to a few metres.
+function smooth(fix) {
+  const now = fix.ts;
+  recent = recent.filter(f => now - f.ts < 20000);
+  // drop garbage if we recently had something much better
+  const best = recent.reduce((m, f) => Math.min(m, f.acc), Infinity);
+  if (fix.acc > 150 && best < 50) return null;
+  recent.push(fix);
+  const near = recent.filter(f => distM(f, fix) < Math.max(fix.acc, f.acc) * 1.5 + 5);
+  if (fix.speed > 1.5 || near.length < 2) { recent = [fix]; return fix; }
+  let wl = 0, sl = 0, sg = 0;
+  for (const f of near) { const w = 1 / (f.acc * f.acc); wl += w; sl += f.lat * w; sg += f.lng * w; }
+  const acc = Math.max(1.5, Math.sqrt(1 / wl));
+  return { ...fix, lat: sl / wl, lng: sg / wl, acc: Math.round(acc * 10) / 10, rawAcc: fix.acc };
+}
+
+function handle(pos) {
+  const c = pos.coords;
+  const fix = { lat: c.latitude, lng: c.longitude, acc: c.accuracy || 50, ts: pos.timestamp || Date.now(),
+    heading: c.heading ?? null, speed: c.speed ?? 0, alt: c.altitude ?? null };
+  const s = smooth(fix);
+  if (!s) return;
+  set({ myLoc: s, locStatus: 'ok' });
+  listeners.forEach(f => f(s));
+}
+
+export async function requestLocationPermission() {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const p = await Geolocation.checkPermissions();
+    if (p.location === 'granted') return true;
+    const r = await Geolocation.requestPermissions({ permissions: ['location'] });
+    return r.location === 'granted' || r.coarseLocation === 'granted';
+  } catch { return false; }
+}
+
+export async function startLocation() {
+  if (watchId !== null) return;
+  if (!S().settings.shareLocation) return;
+  set({ locStatus: 'waiting' });
+  const ok = await requestLocationPermission();
+  if (!ok) { set({ locStatus: 'denied' }); return; }
+  try {
+    watchId = await Geolocation.watchPosition({
+      enableHighAccuracy: S().settings.highAccuracy, timeout: 20000, maximumAge: 0,
+      minimumUpdateInterval: 1000, interval: 2500
+    }, (pos, err) => {
+      if (err) { console.warn('geo', err); if (/denied|permission/i.test(err.message || '')) set({ locStatus: 'denied' }); return; }
+      if (pos) handle(pos);
+    });
+  } catch (e) {
+    console.warn('watch failed', e);
+    set({ locStatus: 'error' });
+  }
+}
+
+export async function stopLocation() {
+  if (watchId !== null) { try { await Geolocation.clearWatch({ id: watchId }); } catch { /* ignore */ } }
+  watchId = null;
+  recent = [];
+  set({ locStatus: 'off' });
+}
+
+export async function restartLocation() { await stopLocation(); await startLocation(); }
+
+export async function initBattery() {
+  try {
+    const b = await navigator.getBattery?.();
+    if (!b) return;
+    const up = () => set({ battery: { level: Math.round(b.level * 100), charging: b.charging } });
+    up();
+    b.addEventListener('levelchange', up);
+    b.addEventListener('chargingchange', up);
+  } catch { /* unsupported */ }
+}
+
+export function mapsLink(lat, lng) { return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`; }
+
+export function timeAgo(ts) {
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 45) return 'baru saja';
+  if (s < 3600) return `${Math.round(s / 60)} mnt lalu`;
+  if (s < 86400) return `${Math.round(s / 3600)} jam lalu`;
+  return `${Math.round(s / 86400)} hari lalu`;
+}

@@ -1,0 +1,11 @@
+import { Aedes } from 'aedes';
+import http from 'node:http';
+import { WebSocketServer, createWebSocketStream } from 'ws';
+const aedes = await Aedes.createBroker();
+const server = http.createServer();
+const wss = new WebSocketServer({ server, path: '/mqtt' });
+wss.on('connection', ws => aedes.handle(createWebSocketStream(ws)));
+server.listen(8888, () => console.log('broker ws://localhost:8888/mqtt'));
+let pubs = 0;
+aedes.on('publish', p => { if (p.topic.startsWith('sinyal')) { pubs++; if (process.env.V) console.log('pub', p.topic, p.payload.length); } });
+setInterval(() => process.env.V || console.log('pubs', pubs), 10000);

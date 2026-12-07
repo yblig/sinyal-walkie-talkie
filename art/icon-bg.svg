@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="g" cx="30%" cy="22%" r="95%">
+      <stop offset="0" stop-color="#ffb26b"/><stop offset=".45" stop-color="#ff7a1a"/><stop offset="1" stop-color="#c94a05"/>
+    </radialGradient>
+    <pattern id="dots" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="22" cy="22" r="3.2" fill="#5a1d00" opacity=".18"/></pattern>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <rect width="1024" height="1024" fill="url(#dots)"/>
+  <circle cx="512" cy="512" r="430" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="40"/>
+</svg>

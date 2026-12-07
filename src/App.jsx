@@ -1,0 +1,121 @@
+import React, { useEffect } from 'react';
+import { useNav, nav } from './nav.js';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Radio, Map as MapIcon, Users, UserRound } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import { useStore, S } from './store.js';
+import { native } from './lib/native.js';
+import { Layers, Toasts } from './components/ui.jsx';
+import { tapFx } from './lib/sfx.js';
+import { startServices, publishMember, reconnect, net } from './service.js';
+import { startLocation, initBattery } from './lib/location.js';
+import { startRoomLoop } from './lib/rooms.js';
+import Onboarding from './screens/Onboarding.jsx';
+import Channels from './screens/Channels.jsx';
+import Channel from './screens/Channel.jsx';
+import WorldMap from './screens/WorldMap.jsx';
+import ContactsScreen from './screens/Contacts.jsx';
+import Profile from './screens/Profile.jsx';
+import PlanEditor from './screens/PlanEditor.jsx';
+import InviteWatcher from './screens/InviteWatcher.jsx';
+
+
+const SCREENS = { channel: Channel, plan: PlanEditor };
+const TABS = [
+  { id: 'kanal', label: 'Kanal', Icon: Radio },
+  { id: 'peta', label: 'Peta', Icon: MapIcon },
+  { id: 'kontak', label: 'Kontak', Icon: Users },
+  { id: 'profil', label: 'Profil', Icon: UserRound }
+];
+
+function useTheme() {
+  const theme = useStore(s => s.settings.theme);
+  useEffect(() => {
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0c100e' : '#eef1ee');
+      if (Capacitor.isNativePlatform()) {
+        StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
+      }
+    };
+    apply();
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener?.('change', apply);
+    return () => mq.removeEventListener?.('change', apply);
+  }, [theme]);
+}
+
+function TabBar() {
+  const tab = useNav(s => s.tab);
+  const unread = useStore(s => Object.values(s.groups).reduce((n, g) => n + (g.unread || 0), 0) + s.invites.length);
+  return (
+    <nav className="tabbar">
+      {TABS.map(({ id, label, Icon }) => (
+        <button key={id} className={tab === id ? 'on' : ''} onClick={() => { if (tab !== id) { tapFx(); nav.tab(id); } }}>
+          {tab === id && <motion.span layoutId="tabpill" className="pill" transition={{ type: 'spring', damping: 28, stiffness: 380 }} />}
+          <Icon size={22} strokeWidth={tab === id ? 2.4 : 2} />
+          {label}
+          {id === 'kanal' && unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function Main() {
+  const { tab, stack } = useNav();
+  useEffect(() => {
+    startServices();
+    startLocation();
+    startRoomLoop();
+    initBattery();
+    const offBack = native.onBack(() => {
+      const st = useNav.getState();
+      if (st.stack.length) { nav.pop(); return true; }
+      if (st.tab !== 'kanal') { nav.tab('kanal'); return true; }
+      return false;
+    });
+    native.onResume(() => {
+      if (net.status !== 'online') reconnect();
+      for (const gid of Object.keys(S().groups)) publishMember(gid);
+    });
+    return offBack;
+  }, []);
+  const TabScreen = { kanal: Channels, peta: WorldMap, kontak: ContactsScreen, profil: Profile }[tab];
+  return (
+    <div className="shell">
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.div key={tab} className="screen" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .18 }}>
+          <TabScreen />
+        </motion.div>
+      </AnimatePresence>
+      <TabBar />
+      <AnimatePresence>
+        {stack.map(entry => {
+          const Comp = SCREENS[entry.screen];
+          return (
+            <motion.div key={entry.key} className="screen" style={{ zIndex: 30, boxShadow: '-10px 0 30px rgba(0,0,0,.35)' }}
+              initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 32, stiffness: 330 }}>
+              <Comp {...entry.props} />
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+      <InviteWatcher />
+    </div>
+  );
+}
+
+export default function App() {
+  useTheme();
+  const onboarded = useStore(s => s.onboarded && !!s.profile);
+  return (
+    <>
+      {onboarded ? <Main /> : <Onboarding />}
+      <Layers />
+      <Toasts />
+    </>
+  );
+}

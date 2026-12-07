@@ -1,0 +1,10 @@
+{
+  "tap": { "preset": "tap", "pitch": 1.05, "volume": 0.5 },
+  "confirm": { "preset": "confirm", "volume": 0.55 },
+  "back": { "preset": "back", "volume": 0.45 },
+  "toggle": { "preset": "toggle", "volume": 0.5 },
+  "whoosh": { "preset": "whoosh", "pitch": 1.3, "volume": 0.35 },
+  "error": { "preset": "error", "volume": 0.5 },
+  "success": { "preset": "correct", "volume": 0.55 },
+  "cancel": { "preset": "swipe", "pitch": 0.8, "volume": 0.45 }
+}

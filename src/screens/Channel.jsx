@@ -1,0 +1,343 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3 } from 'lucide-react';
+import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
+import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn } from '../components/ui.jsx';
+import { openInvite, MemberSheet, LcdBadge } from '../components/sheets.jsx';
+import PTT from '../components/PTT.jsx';
+import MapView from '../components/MapView.jsx';
+import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
+import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
+import { setActiveGroup, sendPing, leaveGroup, renameGroup, frequency, channelNumber } from '../service.js';
+import { distM, fmtDist, timeAgo } from '../lib/location.js';
+import { randId } from '../lib/crypto.js';
+import { wifiAvailable } from '../lib/rooms.js';
+import { nav } from '../nav.js';
+import { sfx, buzz, tapFx } from '../lib/sfx.js';
+
+// ---------------------------------------------------------------- radio feed
+function Wave({ peaks = [], progress = 0 }) {
+  return <div className="wave">{peaks.map((p, i) => <span key={i} className={i / peaks.length < progress ? 'on' : ''} style={{ height: `${Math.max(12, p * 100)}%` }} />)}</div>;
+}
+
+function VoiceBubble({ m, gid }) {
+  const playing = useStore(s => s.playing?.id === m.id ? s.playing : null);
+  return (
+    <motion.div className={`bubble-row ${m.mine ? 'mine' : ''}`} initial={{ opacity: 0, y: 12, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }}>
+      {!m.mine && <Avatar name={m.name} color={m.color} size={32} />}
+      <div className="bubble">
+        {!m.mine && <div className="who" style={{ color: m.color }}>{m.name}</div>}
+        <div className="voice">
+          <button className="play" onClick={() => { tapFx(); player.play({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur }); }} aria-label="Putar">
+            {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
+          </button>
+          <Wave peaks={m.peaks} progress={playing?.progress || 0} />
+        </div>
+        <div className="meta">
+          <span className="mono">{fmtDur(playing ? (playing.progress || 0) * m.dur : m.dur)}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {!m.mine && !m.heard && <i className="unheard-dot" />}
+            {new Date(m.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+            {m.mine && (m.status === 'sending' ? <Clock3 size={12} /> : m.status === 'failed' ? <span style={{ color: 'var(--danger)' }}>gagal</span> : <CheckCheck size={13} color="var(--green)" />)}
+          </span>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts), now = new Date();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return 'Hari ini';
+  if (d.toDateString() === y.toDateString()) return 'Kemarin';
+  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long' });
+}
+
+function RadioTab({ gid }) {
+  const msgs = useStore(s => s.messages[gid] || EMPTY_A);
+  const tx = useStore(s => s.tx);
+  const rx = useStore(s => s.rx?.gid === gid ? s.rx : null);
+  const g = useStore(s => s.groups[gid]);
+  const scroller = useRef(null);
+  useEffect(() => { const el = scroller.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [msgs.length]);
+  useEffect(() => () => releaseMicSoon(15000), []);
+  let lastDay = '';
+  return (
+    <>
+      <div className="scroll" ref={scroller}>
+        {msgs.length ? (
+          <div className="feed">
+            <div className="sys-msg" style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--line)', fontWeight: 500, fontSize: 12 }}><Lock size={13} /> Pesan suara terenkripsi end-to-end · hilang dari server setelah 24 jam</div>
+            {msgs.map(m => {
+              const dl = dayLabel(m.ts);
+              const sep = dl !== lastDay ? <div className="day-sep" key={'d' + m.id}>{dl}</div> : null;
+              lastDay = dl;
+              return (
+                <React.Fragment key={m.id}>
+                  {sep}
+                  {m.type === 'voice' ? <VoiceBubble m={m} gid={gid} /> : (
+                    <motion.div className={`sys-msg ${m.type === 'sos' ? 'sos' : ''}`} initial={{ scale: .8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+                      {m.type === 'sos' ? <Siren size={16} /> : <Bell size={16} />}
+                      {m.mine ? 'Kamu' : m.name} {m.type === 'sos' ? 'kirim SOS!' : 'manggil semua anggota'}
+                      <span style={{ opacity: .7, fontWeight: 500 }}>{new Date(m.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                    </motion.div>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        ) : (
+          <Empty art={<motion.div animate={{ y: [0, -6, 0] }} transition={{ repeat: Infinity, duration: 3 }}><RadioArt size={140} /></motion.div>}
+            title="Channel masih sepi" text={`Tahan tombol oranye di bawah dan sapa tim ${g?.name || ''}. Undang teman biar ada yang denger!`}
+            action={<button className="btn secondary sm" onClick={() => { tapFx(); openInvite(gid); }}><UserPlus size={16} /> Undang teman</button>} />
+        )}
+      </div>
+      <div className="deck">
+        <div className="deck-row" style={{ alignItems: 'flex-end' }}>
+          <Press className="deck-side" aria-label="Panggil" onClick={async () => { await sendPing(gid, 'ping'); sfx('ping'); toast('Semua anggota dipanggil', 'ok'); }}><Bell size={22} /></Press>
+          <PTT gid={gid} />
+          <Press className="deck-side sos" aria-label="SOS" onClick={async () => { if (await confirmDialog({ title: 'Kirim SOS?', text: 'Semua anggota dapet tanda darurat plus lokasi terakhir kamu.', ok: 'Kirim SOS', danger: true })) { await sendPing(gid, 'sos'); buzz('heavy'); } }}><Siren size={22} /></Press>
+        </div>
+        <div className="leds">
+          <span className={`led ${tx ? 'tx' : ''}`}><i />TX</span>
+          <span className={`led ${rx ? 'rx' : ''}`}><i />RX</span>
+          <span className="led">{frequency(gid)}</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- members helpers
+function usePeople(gid) {
+  const members = useStore(s => s.members[gid] || EMPTY);
+  const rx = useStore(s => s.rx);
+  useStore(s => s.pres);
+  const meUid = S().profile.uid;
+  return useMemo(() => Object.values(members).map(card => ({
+    key: gid + card.uid, gid, uid: card.uid, card, me: card.uid === meUid,
+    online: isOnline(card.uid, card), talking: rx?.uid === card.uid
+  })).sort((a, b) => (b.me - a.me) || (b.online - a.online) || a.card.name.localeCompare(b.card.name)), [members, rx, gid]);
+}
+
+function MapTab({ gid }) {
+  const people = usePeople(gid).filter(p => !p.me);
+  const share = useStore(s => s.settings.shareLocation);
+  const locStatus = useStore(s => s.locStatus);
+  const myLoc = useStore(s => s.myLoc);
+  const [fitKey, setFitKey] = useState(0);
+  const withLoc = people.filter(p => p.card.loc);
+  return (
+    <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })} />
+      {myLoc && <div className="acc-pill"><span style={{ width: 8, height: 8, borderRadius: 4, background: myLoc.acc < 10 ? 'var(--green)' : myLoc.acc < 30 ? 'var(--yellow)' : 'var(--danger)' }} /> GPS ±{Math.round(myLoc.acc)} m</div>}
+      <div className="map-panel">
+        {(!share || locStatus === 'denied') && (
+          <div className="card" style={{ padding: 12, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', fontSize: 13.5 }}>
+            <MapPinOff size={18} color="var(--danger)" /><span style={{ flex: 1 }}>{!share ? 'Lokasi kamu lagi disembunyikan (mode hantu).' : 'Izin lokasi belum dikasih.'}</span>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
+          {people.length ? people.map(p => (
+            <Press key={p.key} className="card" style={{ padding: '8px 12px 8px 8px', display: 'flex', gap: 9, alignItems: 'center', flexShrink: 0, boxShadow: 'var(--shadow-sm)' }} onClick={() => openSheet(MemberSheet, { gid, uid: p.uid })}>
+              <Avatar name={p.card.name} color={p.card.color} size={34} online={p.online} />
+              <div style={{ textAlign: 'left' }}>
+                <div style={{ fontWeight: 650, fontSize: 13.5 }}>{p.card.name}</div>
+                <div className="muted" style={{ fontSize: 11.5 }}>{p.card.room?.name ? `${p.card.room.name} · ` : ''}{p.card.loc ? (myLoc ? fmtDist(distM(myLoc, p.card.loc)) : `±${Math.round(p.card.loc.acc)} m`) : 'tanpa lokasi'}</div>
+              </div>
+            </Press>
+          )) : (
+            <div className="card" style={{ padding: 14, display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>
+              <Users size={18} className="muted" /><span style={{ flex: 1, fontSize: 13.5 }} className="muted">Belum ada anggota lain. Undang dulu ya.</span>
+              <button className="btn primary sm" onClick={() => { tapFx(); openInvite(gid); }}>Undang</button>
+            </div>
+          )}
+        </div>
+        {withLoc.length === 0 && people.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 6, textAlign: 'center' }}>Anggota belum bagiin lokasi</div>}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- floor plans
+function RoomPickSheet({ close }) {
+  const plans = useShallow2(s => Object.values(s.plans));
+  const myRoom = useStore(s => s.myRoom);
+  const pick = (r, p) => { sfx('confirm'); set({ myRoom: { ...S().myRoom, mode: 'manual', manual: { planId: p.id, roomId: r.id, name: r.name, type: r.type, conf: 1, ts: Date.now() } } }); close(); };
+  return (
+    <>
+      <h3>Kamu lagi di mana?</h3>
+      <p className="muted" style={{ fontSize: 13.5, marginBottom: 12 }}>Pilih otomatis (pakai sinyal Wi-Fi) atau atur sendiri.</p>
+      <div className="sheet-body">
+        <Press className="row card" style={{ marginBottom: 10, borderColor: myRoom.mode === 'auto' ? 'var(--primary)' : undefined }} onClick={() => { set({ myRoom: { ...S().myRoom, mode: 'auto', manual: null } }); sfx('confirm'); close(); }}>
+          <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}><Wand2 size={18} /></div>
+          <div className="grow"><div className="t1">Otomatis</div><div className="t2">{wifiAvailable() ? 'Deteksi dari sinyal Wi-Fi tiap 30 detik' : 'Cuma jalan di HP Android'}</div></div>
+          {myRoom.mode === 'auto' && <Check size={18} color="var(--primary)" />}
+        </Press>
+        {plans.map(p => (
+          <div key={p.id}>
+            <div className="section-title">{p.name}</div>
+            <div className="list">
+              {p.rooms.map(r => (
+                <Press key={r.id} className="row" onClick={() => pick(r, p)}>
+                  <RoomIcon type={r.type} size={20} />
+                  <div className="grow"><div className="t1">{r.name}</div></div>
+                  {myRoom.mode === 'manual' && myRoom.manual?.roomId === r.id && <Check size={18} color="var(--primary)" />}
+                </Press>
+              ))}
+            </div>
+          </div>
+        ))}
+        <div style={{ height: 10 }} />
+      </div>
+    </>
+  );
+}
+
+function PlanTab({ gid }) {
+  const plans = useShallow2(s => Object.values(s.plans).filter(p => p.gid === gid).sort((a, b) => a.name.localeCompare(b.name)));
+  const people = usePeople(gid);
+  const myRoomState = useStore(s => s.myRoom);
+  const roomDetect = useStore(s => s.settings.roomDetect);
+  const [pid, setPid] = useState(null);
+  const plan = plans.find(p => p.id === pid) || plans[0];
+  const myRoom = myCurrentRoom();
+  void myRoomState;
+  const newPlan = () => { tapFx(); nav.push('plan', { planId: randId(6), gid }); };
+  if (!plan) return (
+    <div className="scroll">
+      <Empty art={<HouseArt size={170} />} title="Belum ada denah"
+        text="Gambar denah rumah atau kantor kamu (pakai ukuran meter), terus rekam sinyal Wi-Fi tiap ruangan. Habis itu tim bisa lihat siapa di ruangan mana."
+        action={<button className="btn primary" onClick={newPlan}><Plus size={18} /> Buat denah</button>} />
+    </div>
+  );
+  const ppl = people.map(p => ({ uid: p.uid, name: p.card.name, color: p.card.color, online: p.online, talking: p.talking, roomId: p.card.room?.planId === plan.id ? p.card.room.roomId : null }));
+  const inside = ppl.filter(p => p.roomId);
+  return (
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      <div className="plan-toolbar">
+        {plans.map(p => <Press key={p.id} className={`chip ${p.id === plan.id ? 'on' : ''}`} onClick={() => setPid(p.id)}>{p.name}</Press>)}
+        <Press className="chip" onClick={newPlan}><Plus size={15} /> Denah baru</Press>
+      </div>
+      <PlanCanvas plan={plan} people={ppl} onSelect={() => {}} />
+      <div style={{ padding: '12px 14px calc(var(--bottom) + 14px)', display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)', borderTop: '1px solid var(--line2)' }}>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <Press className="card" style={{ flex: 1, padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center', textAlign: 'left', background: 'var(--surface2)' }} onClick={() => openSheet(RoomPickSheet)}>
+            <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>{myRoom ? <RoomIcon type={myRoom.type} size={18} color="var(--primary)" /> : <DoorOpen size={18} />}</div>
+            <div style={{ minWidth: 0 }}>
+              <div className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>KAMU DI</div>
+              <div style={{ fontWeight: 700, fontSize: 14.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{!roomDetect ? 'Deteksi mati' : myRoom ? myRoom.name : 'Belum kedeteksi'}</div>
+            </div>
+          </Press>
+          <button className="btn secondary" style={{ height: 'auto' }} onClick={() => { tapFx(); nav.push('plan', { planId: plan.id, gid }); }}><Pencil size={17} /> Edit</button>
+        </div>
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          {inside.length ? inside.map(p => `${p.name} di ${plan.rooms.find(r => r.id === p.roomId)?.name}`).join(' · ') : 'Belum ada yang kedeteksi di denah ini.'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- members
+function MembersTab({ gid }) {
+  const people = usePeople(gid);
+  const g = useStore(s => s.groups[gid]);
+  const myLoc = useStore(s => s.myLoc);
+  const isAdmin = g?.createdBy === S().profile.uid;
+  async function leave() {
+    if (!(await confirmDialog({ title: `Keluar dari ${g.name}?`, text: 'Kamu nggak bakal denger pesan dan lihat lokasi anggota lagi. Bisa gabung lagi pakai kode.', ok: 'Keluar', danger: true }))) return;
+    nav.pop();
+    await leaveGroup(gid);
+    toast(`Kamu keluar dari ${g.name}`);
+  }
+  function rename() {
+    openSheet(({ close }) => {
+      const [name, setName] = useState(g.name);
+      return (<>
+        <h3>Ganti nama grup</h3>
+        <input className="input" style={{ marginTop: 12 }} autoFocus value={name} maxLength={28} onChange={e => setName(e.target.value)} />
+        <button className="btn primary block" style={{ marginTop: 14 }} disabled={name.trim().length < 2} onClick={async () => { await renameGroup(gid, name.trim(), g.color); sfx('success'); close(); }}>Simpan</button>
+      </>);
+    });
+  }
+  return (
+    <div className="scroll">
+      <div className="pad" style={{ paddingBottom: 'calc(var(--bottom) + 24px)' }}>
+        <div className="card" style={{ padding: 14, display: 'flex', gap: 14, alignItems: 'center', marginTop: 8 }}>
+          <LcdBadge gid={gid} color={g.color} size={58} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ fontFamily: 'var(--display)', fontSize: 17 }}>{g.name}</b>
+            <div className="mono muted" style={{ fontSize: 11.5 }}>CH {String(channelNumber(gid)).padStart(2, '0')} · {frequency(gid)} MHz</div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}><Lock size={11} /> AES-256 end-to-end</div>
+          </div>
+        </div>
+        <button className="btn primary block" style={{ marginTop: 12 }} onClick={() => { tapFx(); openInvite(gid); }}><UserPlus size={18} /> Undang anggota</button>
+        <div className="section-title">{people.length} anggota · {people.filter(p => p.online).length} online</div>
+        <div className="list">
+          {people.map(p => {
+            const d = !p.me && p.card.loc && myLoc ? distM(myLoc, p.card.loc) : null;
+            return (
+              <Press key={p.key} className="row" onClick={() => openSheet(MemberSheet, { gid, uid: p.uid })}>
+                <Avatar name={p.card.name} color={p.card.color} size={44} online={p.online} />
+                <div className="grow">
+                  <div className="t1">{p.card.name}{p.me ? ' (kamu)' : ''}{p.card.uid === g.createdBy ? <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}> · admin</span> : null}</div>
+                  <div className="t2">
+                    {p.talking ? <span style={{ color: 'var(--green)', fontWeight: 650 }}>lagi ngomong…</span> : p.online ? <span style={{ color: 'var(--green)' }}>online</span> : timeAgo(p.card.ts)}
+                    {p.card.room?.name && <><span>·</span><DoorOpen size={12} />{p.card.room.name}</>}
+                    {d != null && <><span>·</span>{fmtDist(d)}</>}
+                  </div>
+                </div>
+                {p.card.bat && <span className="muted" style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 3 }}>{p.card.bat.charging ? <BatteryCharging size={15} color="var(--green)" /> : <BatteryMedium size={15} color={p.card.bat.level < 20 ? 'var(--danger)' : undefined} />}{p.card.bat.level}%</span>}
+              </Press>
+            );
+          })}
+        </div>
+        <div className="section-title">Pengaturan grup</div>
+        <div className="list">
+          {isAdmin && <Press className="row" onClick={rename}><div className="row-ico" style={{ background: 'var(--surface2)' }}><Pencil size={17} /></div><div className="grow"><div className="t1">Ganti nama grup</div></div></Press>}
+          <Press className="row" onClick={leave}><div className="row-ico" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}><LogOut size={17} /></div><div className="grow"><div className="t1" style={{ color: 'var(--danger)' }}>Keluar dari grup</div></div></Press>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- screen
+export default function Channel({ gid }) {
+  const g = useStore(s => s.groups[gid]);
+  const [tab, setTab] = useState('radio');
+  const people = usePeople(gid);
+  useEffect(() => { setActiveGroup(gid); return () => setActiveGroup(null); }, [gid]);
+  useEffect(() => { if (g) setActiveGroup(gid); }, [g?.unread]);
+  if (!g) return <div className="screen" />;
+  const online = people.filter(p => p.online).length;
+  return (
+    <>
+      <div className="header">
+        <button className="icon-btn" onClick={() => { sfx('back'); nav.pop(); }}><ArrowLeft size={20} /></button>
+        <LcdBadge gid={gid} color={g.color} size={42} />
+        <div className="title">
+          <h2>{g.name}</h2>
+          <div className="sub"><span style={{ color: online > 1 ? 'var(--green)' : undefined }}>{online}/{people.length} online</span><span>·</span><Conn /></div>
+        </div>
+        <button className="icon-btn" onClick={() => { tapFx(); openInvite(gid); }} aria-label="Undang"><UserPlus size={20} /></button>
+      </div>
+      <div className="pad" style={{ paddingBottom: 8 }}>
+        <Seg value={tab} onChange={setTab} items={[
+          { id: 'radio', label: 'Radio', icon: <RadioIcon size={15} /> },
+          { id: 'peta', label: 'Peta', icon: <MapIcon size={15} /> },
+          { id: 'denah', label: 'Denah', icon: <LayoutGrid size={15} /> },
+          { id: 'anggota', label: 'Tim', icon: <Users size={15} /> }
+        ]} />
+      </div>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
+        {tab === 'radio' && <RadioTab gid={gid} />}
+        {tab === 'peta' && <MapTab gid={gid} />}
+        {tab === 'denah' && <PlanTab gid={gid} />}
+        {tab === 'anggota' && <MembersTab gid={gid} />}
+      </div>
+    </>
+  );
+}
