@@ -154,3 +154,16 @@ export function bearing(a, b) {
 export function shareLocationText(name, loc) {
   return `Lokasi ${name}: ${loc.lat.toFixed(6)}, ${loc.lng.toFixed(6)} (±${Math.round(loc.acc)} m)\nhttps://maps.google.com/?q=${loc.lat.toFixed(6)},${loc.lng.toFixed(6)}`;
 }
+
+// distance walked/driven today (from the breadcrumb trail)
+export function trailDistance(points, since = new Date().setHours(0, 0, 0, 0)) {
+  let d = 0, prev = null;
+  for (const p of points || []) {
+    if (p[2] < since) continue;
+    const cur = { lat: p[0], lng: p[1] };
+    if (prev) { const s = distM(prev, cur); if (s < 2000) d += s; }
+    prev = cur;
+  }
+  return d;
+}
+export const todayDistance = () => trailDistance(track.map(p => [p[0], p[1], p[2]]));

@@ -1,7 +1,7 @@
 // Real-world location games on top of a group: the starting player's phone is the host
 // (authoritative state, retained on g/<gid>/game); others send actions (gact) and effects (gfx).
 import { create } from 'zustand';
-import { S, toast } from '../store.js';
+import { S, toast, set as useStoreSet } from '../store.js';
 import { gameHooks, gamePublish, gameClear, fastMode, pushAllRoster } from '../service.js';
 import { distM, bearing } from '../lib/location.js';
 import { randId, b64u, blobToB64, b64ToBlob } from '../lib/crypto.js';
@@ -123,6 +123,19 @@ function setState(gid, st) {
   if (st && prev && prev.id === st.id && !prev.caught?.[me()] && st.caught?.[me()]) { sfx('error'); buzz('heavy'); toast('Kamu ketangkep!', 'err', 3000); }
   if (st && prev && prev.id === st.id && prev.roles[me()] === 'human' && st.roles[me()] === 'zombie') { sfx('error'); buzz('heavy'); toast('Kamu kegigit! Sekarang kamu Zombie 🧟', 'err', 3500); }
   prevPhase[gid] = key;
+  if (st && st.phase === 'end' && !recorded.has(st.id)) { recorded.add(st.id); recordBoard(gid, st); }
+}
+const recorded = new Set();
+function recordBoard(gid, st) {
+  const board = { ...(S().board || {}) };
+  const winners = st.kind === 'hide' || st.kind === 'zombie' ? Object.keys(st.roles).filter(u => st.roles[u] === st.winner) : [st.winner];
+  for (const uid of Object.keys(st.roles)) {
+    const c = uid === me() ? S().profile : card(gid, uid);
+    const r = board[uid] || { uid, name: c?.name || 'Pemain', color: c?.color, pts: 0, games: 0, wins: 0 };
+    const win = winners.includes(uid);
+    board[uid] = { ...r, name: c?.name || r.name, color: c?.color || r.color, pts: r.pts + (st.scores[uid] || 0) + (win ? 5 : 0), games: r.games + 1, wins: r.wins + (win ? 1 : 0) };
+  }
+  useStoreSet({ board });
 }
 async function pushState(gid, st) {
   st.v = (st.v || 0) + 1;

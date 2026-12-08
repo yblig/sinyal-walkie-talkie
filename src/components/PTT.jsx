@@ -19,6 +19,15 @@ export default function PTT({ gid }) {
   stateRef.current = state;
 
   useEffect(() => () => { ctl.current?.cancel(); set({ tx: false }); }, []);
+  // hardware volume-up key = push-to-talk (Android, opt-in)
+  useEffect(() => {
+    const on = e => {
+      if (e.down) { if (stateRef.current === 'idle') begin(null); }
+      else { released.current = true; if (stateRef.current === 'rec') finish(false); }
+    };
+    window.addEventListener('volptt', on);
+    return () => window.removeEventListener('volptt', on);
+  }, []);
 
   async function begin(e) {
     if (stateRef.current !== 'idle') return;

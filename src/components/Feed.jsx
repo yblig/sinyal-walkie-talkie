@@ -1,10 +1,22 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Pause, Bell, Siren, MapPin, Lock, CheckCheck, Clock3, BatteryLow, Flag, Navigation, ShieldCheck, ShieldAlert, Send, Keyboard, Ear, Copy, Trash2, Phone, LogIn, LogOut, X } from 'lucide-react';
 import { useStore, S, set, setSetting, toast, EMPTY } from '../store.js';
 import { Avatar, Press, openSheet } from './ui.jsx';
 import { player, fmtDur } from '../lib/voice.js';
-import { sendMsg, reactMsg, unsendMsg } from '../service.js';
+import { sendMsg, reactMsg, unsendMsg, sendPhoto, compose } from '../service.js';
+import { voiceStore } from '../lib/voice.js';
+import { patchMessage } from '../store.js';
+import { Camera, Smile, AtSign, Reply, Star, BarChart3, CalendarDays, Image as ImageIco, Wand2 } from 'lucide-react';
+import { create } from 'zustand';
+
+// per-channel composer state (reply target)
+export const useCompose = create(() => ({ reply: {} }));
+export function setReply(gid, m) {
+  const r = m ? { id: m.id, name: m.name, text: (m.text || (m.type === 'voice' ? '🎙️ Pesan suara' : m.type === 'photo' ? '📷 Foto' : m.emoji || '')).slice(0, 60) } : null;
+  useCompose.setState(s => ({ reply: { ...s.reply, [gid]: r } }));
+  if (r) compose.reply[gid] = r; else delete compose.reply[gid];
+}
 import { tapFx, sfx, buzz } from '../lib/sfx.js';
 import { copyText, openExternal } from '../lib/device.js';
 import { mapsLink, fmtCoord } from '../lib/location.js';
@@ -33,6 +45,8 @@ function MsgActions({ gid, m, close }) {
         ))}
       </div>
       <div className="list">
+        {!m.local && <Press className="row" onClick={() => { setReply(gid, m); close(); }}><Reply size={18} /><div className="grow t1">Balas</div></Press>}
+        <Press className="row" onClick={() => { patchMessage(gid, m.id, { starred: !m.starred }); sfx('toggle'); close(); }}><Star size={18} color="var(--yellow)" /><div className="grow t1">{m.starred ? 'Hapus bintang' : 'Bintangin pesan'}</div></Press>
         {m.text && <Press className="row" onClick={async () => { await copyText(m.text); toast('Teks disalin', 'ok'); close(); }}><Copy size={18} /><div className="grow t1">Salin teks</div></Press>}
         {m.mine && !m.local && <Press className="row" onClick={async () => { await unsendMsg(gid, m.id); sfx('cancel'); toast('Pesan ditarik'); close(); }}><Trash2 size={18} color="var(--danger)" /><div className="grow t1" style={{ color: 'var(--danger)' }}>Tarik pesan (hapus buat semua)</div></Press>}
       </div>
@@ -72,11 +86,13 @@ function Wave({ peaks = [], progress = 0 }) {
 function Bubble({ m, gid, children, wide }) {
   const lp = useLongPress(() => openSheet(MsgActions, { gid, m }));
   return (
-    <motion.div className={`bubble-row ${m.mine ? 'mine' : ''}`} initial={{ opacity: 0, y: 12, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }}>
-      {!m.mine && <Avatar name={m.name} color={m.color} size={32} />}
+    <motion.div id={'m-' + m.id} className={`bubble-row ${m.mine ? 'mine' : ''}`} initial={{ opacity: 0, y: 12, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }}>
+      {!m.mine && <Avatar name={m.name} color={m.color} emoji={m.emoji} size={32} />}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: m.mine ? 'flex-end' : 'flex-start', minWidth: 0 }}>
         <div className="bubble" style={wide ? { minWidth: 230 } : { minWidth: 0 }} {...lp}>
-          {!m.mine && <div className="who" style={{ color: m.color }}>{m.name}</div>}
+          {!m.mine && <div className="who" style={{ color: m.color }}>{m.emoji ? m.emoji + ' ' : ''}{m.name}{m.starred ? ' ⭐' : ''}</div>}
+          {m.mine && m.starred && <div className="who">⭐</div>}
+          {m.reply && <div className="quote" onClick={() => document.getElementById('m-' + m.reply.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}><b>{m.reply.name}</b><span>{m.reply.text}</span></div>}
           {children}
         </div>
         <Reacts m={m} />
@@ -95,6 +111,7 @@ function VoiceBubble({ m, gid }) {
           {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
         </button>
         <Wave peaks={m.peaks} progress={playing?.progress || 0} />
+        {m.fx && <span className="speed-chip">{m.fx === 'chipmunk' ? '🐿️' : '👹'}</span>}
         <button className="speed-chip" onClick={() => { tapFx(); const v = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1; setSetting('speed', v); player.setSpeed(v); }}>{speed}x</button>
       </div>
       <Meta m={m} gid={gid} extra={fmtDur(playing ? (playing.progress || 0) * m.dur : m.dur)} />
@@ -106,9 +123,77 @@ function TextBubble({ m, gid }) {
   const quick = m.type === 'status';
   return (
     <Bubble m={m} gid={gid}>
-      <div className={quick ? 'quick-text' : 'msg-text'}>{m.icon ? `${m.icon} ` : ''}{m.text}</div>
+      <div className={quick ? 'quick-text' : 'msg-text'}>{m.icon ? `${m.icon} ` : ''}{String(m.text).split(/(@[\w\u00C0-\u024F]+)/).map((p, i) => p.startsWith('@') ? <b key={i} className="mention">{p}</b> : p)}</div>
       <Meta m={m} gid={gid} />
     </Bubble>
+  );
+}
+
+function PhotoBubble({ m, gid }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => { let u; voiceStore.get(m.id).then(b => { if (b) { u = URL.createObjectURL(b); setUrl(u); } }); return () => u && URL.revokeObjectURL(u); }, [m.id]);
+  return (
+    <Bubble m={m} gid={gid}>
+      <div className="photo" style={{ aspectRatio: m.w && m.h ? `${m.w} / ${m.h}` : '4 / 3' }} onClick={() => url && openSheet(({ close }) => <img src={url} alt="" style={{ width: '100%', borderRadius: 16 }} onClick={close} />)}>
+        {url ? <img src={url} alt="" /> : <ImageIco size={28} className="muted" />}
+      </div>
+      {m.caption && <div className="msg-text" style={{ marginTop: 6 }}>{m.caption}</div>}
+      <Meta m={m} gid={gid} />
+    </Bubble>
+  );
+}
+
+function StickerBubble({ m, gid }) {
+  const lp = useLongPress(() => openSheet(MsgActions, { gid, m }));
+  return (
+    <motion.div id={'m-' + m.id} className={`bubble-row ${m.mine ? 'mine' : ''}`} initial={{ scale: 0.3, rotate: -20 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', damping: 9 }}>
+      {!m.mine && <Avatar name={m.name} color={m.color} emoji={m.emoji} size={32} />}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: m.mine ? 'flex-end' : 'flex-start' }} {...lp}>
+        <div className="sticker">{m.sticker}</div>
+        <span className="muted" style={{ fontSize: 11 }}>{m.mine ? '' : m.name + ' · '}{hhmm(m.ts)}</span>
+        <Reacts m={m} />
+      </div>
+    </motion.div>
+  );
+}
+
+function PollCard({ m, gid }) {
+  const me = S().profile.uid;
+  const votes = m.votes || {};
+  const total = Object.keys(votes).length;
+  return (
+    <motion.div id={'m-' + m.id} className="card roll" initial={{ scale: .9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700 }}><BarChart3 size={18} color="var(--primary)" /> {m.q}</div>
+      {m.opts.map((o, i) => {
+        const n = Object.values(votes).filter(v => v === i).length;
+        return (
+          <Press key={i} className={`poll-opt ${votes[me] === i ? 'on' : ''}`} onClick={() => { sendMsg(gid, 'vote', { target: m.id, opt: votes[me] === i ? null : i }); sfx('toggle'); }}>
+            <span className="poll-fill" style={{ width: `${total ? (n / total) * 100 : 0}%` }} />
+            <span>{votes[me] === i ? '✓ ' : ''}{o}</span><b>{n}</b>
+          </Press>
+        );
+      })}
+      <div className="muted" style={{ fontSize: 11.5 }}>{m.mine ? 'Kamu' : m.name} · {total} suara · {hhmm(m.ts)}</div>
+    </motion.div>
+  );
+}
+
+function EventCard({ m, gid }) {
+  const me = S().profile.uid;
+  const r = m.rsvp || {};
+  const go = Object.values(r).filter(x => x.go).map(x => x.name);
+  const when = new Date(m.at);
+  const left = m.at - Date.now();
+  return (
+    <motion.div id={'m-' + m.id} className="card roll" style={{ borderColor: 'color-mix(in srgb, var(--primary) 40%, transparent)' }} initial={{ scale: .9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700 }}><CalendarDays size={18} color="var(--primary)" /> {m.title}</div>
+      <div style={{ fontSize: 13.5 }}>🗓️ {when.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })} · {when.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}{m.place ? ` · 📍 ${m.place}` : ''}</div>
+      <div className="muted" style={{ fontSize: 12.5 }}>{left > 0 ? `${left > 86400000 ? Math.round(left / 86400000) + ' hari' : left > 3600000 ? Math.round(left / 3600000) + ' jam' : Math.round(left / 60000) + ' menit'} lagi` : 'Udah lewat'} · Ikut: {go.length ? go.join(', ') : 'belum ada'}</div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className={`btn sm ${r[me]?.go === true ? 'primary' : 'secondary'}`} style={{ flex: 1 }} onClick={() => { sendMsg(gid, 'rsvp', { target: m.id, go: true }); sfx('success'); }}>👍 Ikut</button>
+        <button className={`btn sm ${r[me]?.go === false ? 'danger' : 'secondary'}`} style={{ flex: 1 }} onClick={() => { sendMsg(gid, 'rsvp', { target: m.id, go: false }); sfx('cancel'); }}>Nggak bisa</button>
+      </div>
+    </motion.div>
   );
 }
 
@@ -199,6 +284,10 @@ export function FeedList({ gid, msgs }) {
         if (m.type === 'voice') el = <VoiceBubble m={m} gid={gid} />;
         else if (m.type === 'text' || m.type === 'status') el = <TextBubble m={m} gid={gid} />;
         else if (m.type === 'checkin') el = <CheckinBubble m={m} gid={gid} />;
+        else if (m.type === 'photo') el = <PhotoBubble m={m} gid={gid} />;
+        else if (m.type === 'sticker') el = <StickerBubble m={m} gid={gid} />;
+        else if (m.type === 'poll') el = <PollCard m={m} gid={gid} />;
+        else if (m.type === 'event') el = <EventCard m={m} gid={gid} />;
         else if (m.type === 'rollcall') el = <RollcallCard m={m} gid={gid} />;
         else if (m.type === 'sos') el = <SosCard m={m} />;
         else el = <SysMsg m={m} />;
@@ -208,30 +297,87 @@ export function FeedList({ gid, msgs }) {
   );
 }
 
+export const STICKERS = ['😂', '🤣', '😍', '🥺', '😭', '😡', '🤔', '😴', '🥳', '😎', '🙏', '👍', '👋', '💪', '🔥', '❤️', '💔', '🎉', '🤝', '👀', '🫡', '🤫', '🥶', '🤯', '🍜', '🏃', '🚗', '🏠', '☕', '⚽'];
+
+async function compressImage(file, maxSide, q) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const w = Math.round(img.width * k), h = Math.round(img.height * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(img, 0, 0, w, h);
+  URL.revokeObjectURL(img.src);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+  return { blob, w, h };
+}
+
 export function Composer({ gid }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const reply = useCompose(s => s.reply[gid]);
+  const members = useStore(s => s.members[gid] || EMPTY);
+  const fileRef = useRef(null);
+  const inputRef = useRef(null);
+  useEffect(() => { if (reply) setOpen(true); }, [reply?.id]);
   const send = async () => {
     const t = text.trim();
     if (!t) return;
     setText('');
     sfx('sent'); buzz('light');
     await sendMsg(gid, 'text', { text: t.slice(0, 500) });
+    setReply(gid, null);
   };
+  const pickPhoto = async e => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const saver = S().settings.dataSaver;
+      const { blob, w, h } = await compressImage(f, saver ? 720 : 1080, saver ? 0.5 : 0.62);
+      if (blob.size > 260000) { toast('Fotonya kegedean', 'err'); return; }
+      sfx('sent');
+      await sendPhoto(gid, blob, { w, h, caption: text.trim() || undefined });
+      setText(''); setReply(gid, null);
+    } catch { toast('Gagal baca foto', 'err'); }
+  };
+  const stickers = () => openSheet(({ close }) => (
+    <>
+      <h3>Stiker</h3>
+      <div className="sticker-grid">{STICKERS.map(e => <Press key={e} onClick={() => { sendMsg(gid, 'sticker', { sticker: e }); sfx('sent'); close(); }}>{e}</Press>)}</div>
+    </>
+  ));
+  const mention = () => openSheet(({ close }) => (
+    <>
+      <h3>Sebut siapa?</h3>
+      <div className="chip-row" style={{ marginTop: 10 }}>{Object.values(members).filter(m => m.uid !== S().profile.uid).map(m => (
+        <Press key={m.uid} className="chip" style={{ height: 40 }} onClick={() => { setText(t => `${t}${t && !t.endsWith(' ') ? ' ' : ''}@${m.name.split(' ')[0]} `); setOpen(true); close(); setTimeout(() => inputRef.current?.focus(), 300); }}>@{m.name}</Press>
+      ))}</div>
+    </>
+  ));
   return (
     <div className="composer">
+      {reply && <div className="reply-bar"><Reply size={15} /><div style={{ flex: 1, minWidth: 0 }}><b>Balas {reply.name}</b><span>{reply.text}</span></div><button onClick={() => setReply(gid, null)}><X size={16} /></button></div>}
       <div className="quick-row">
         <Press className={`chip ${open ? 'on' : ''}`} onClick={() => setOpen(o => !o)} aria-label="Ketik">{open ? <X size={15} /> : <Keyboard size={15} />} Ketik</Press>
+        <Press className="chip" onClick={() => fileRef.current?.click()} aria-label="Foto"><Camera size={15} /></Press>
+        <Press className="chip" onClick={stickers} aria-label="Stiker"><Smile size={15} /></Press>
+        <Press className="chip" onClick={mention} aria-label="Sebut"><AtSign size={15} /></Press>
         {QUICK.map(q => (
           <Press key={q.t} className="chip" onClick={() => { sfx('sent'); sendMsg(gid, 'status', { text: q.t, icon: q.i }); }}>{q.i} {q.t}</Press>
         ))}
       </div>
+      <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={pickPhoto} />
       {open && (
         <motion.div className="text-row" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}>
-          <input className="input" autoFocus placeholder="Tulis pesan…" value={text} maxLength={500} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
+          <input ref={inputRef} className="input" autoFocus placeholder="Tulis pesan…" value={text} maxLength={500} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
           <button className="btn primary" style={{ width: 52, padding: 0 }} disabled={!text.trim()} onClick={send} aria-label="Kirim"><Send size={19} /></button>
         </motion.div>
       )}
     </div>
   );
+}
+
+export function VoiceFxChip() {
+  const [fx, setFx] = useState(compose.fx);
+  const L = { none: '🎙️ Suara asli', chipmunk: '🐿️ Tupai', giant: '👹 Raksasa' };
+  return <button className="fx-chip" onClick={() => { const n = fx === 'none' ? 'chipmunk' : fx === 'chipmunk' ? 'giant' : 'none'; compose.fx = n; setFx(n); tapFx(); }}><Wand2 size={12} /> {L[fx]}</button>;
 }

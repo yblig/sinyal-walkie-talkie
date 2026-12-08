@@ -15,6 +15,7 @@ import { native } from './lib/native.js';
 import { loadPersisted, toast } from './store.js';
 import { loadSfx } from './lib/sfx.js';
 import App from './App.jsx';
+import { registerSW } from './lib/push.js';
 import { S, set } from './store.js';
 import { detectOnce } from './lib/rooms.js';
 window.__sinyal = { S, set, detectOnce };
@@ -25,6 +26,7 @@ async function boot() {
   await native.init();
   native.toast = msg => toast(msg === 'Press back again to exit' ? 'Tekan kembali sekali lagi buat keluar' : msg);
   loadSfx();
+  registerSW();
   createRoot(document.getElementById('app')).render(<App />);
   setTimeout(() => native.hideSplash(), 150);
 }

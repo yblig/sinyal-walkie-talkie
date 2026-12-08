@@ -33,7 +33,7 @@ function pickMime() {
 export async function startRecording({ onLevel, onAutoStop } = {}) {
   const s = await ensureMic();
   const mime = pickMime();
-  const rec = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: 20000 } : { audioBitsPerSecond: 20000 });
+  const rec = new MediaRecorder(s, mime ? { mimeType: mime, audioBitsPerSecond: S().settings.dataSaver ? 12000 : 20000 } : { audioBitsPerSecond: S().settings.dataSaver ? 12000 : 20000 });
   const chunks = [];
   rec.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
   const ctx = audio.ctx;
@@ -191,7 +191,10 @@ async function playNext() {
     urlNow = URL.createObjectURL(blob);
     el.src = urlNow;
     el.currentTime = 0;
-    el.playbackRate = S().settings.speed || 1;
+    const fxm = (S().messages[item.gid] || []).find(x => x.id === item.id)?.fx;
+    const fxRate = fxm === 'chipmunk' ? 1.5 : fxm === 'giant' ? 0.7 : 1;
+    el.preservesPitch = !fxm; el.webkitPreservesPitch = !fxm;
+    el.playbackRate = (S().settings.speed || 1) * fxRate;
     applyFx();
     try {
       await el.play();

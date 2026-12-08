@@ -15,6 +15,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "KeepAlive")
 public class KeepAlivePlugin extends Plugin {
+    static volatile boolean volumePtt = false;
+
+    @PluginMethod
+    public void setVolumePtt(PluginCall call) {
+        Boolean on = call.getBoolean("on", false);
+        volumePtt = on != null && on;
+        call.resolve();
+    }
 
     @PluginMethod
     public void start(PluginCall call) {

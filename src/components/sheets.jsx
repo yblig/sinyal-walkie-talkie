@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { motion } from 'framer-motion';
 import { Flag, Trash2, Plus, Compass, Share2 as ShareIco, Check, ClipboardPaste, Copy, Share2, UserPlus, Loader2, Navigation, MapPin, BatteryMedium, Clock, DoorOpen, Send, Radio, Users } from 'lucide-react';
-import { useStore, S, COLORS, toast, isOnline, EMPTY, EMPTY_A, useShallow2 } from '../store.js';
+import { useStore, S, COLORS, toast, isOnline, EMPTY, EMPTY_A, useShallow2, setSetting } from '../store.js';
 import { Avatar, Press, openSheet } from './ui.jsx';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { inviteCode, parseInviteCode } from '../lib/crypto.js';
 import { createGroup, joinWithKey, sendInvite, channelNumber, frequency, createProfile, savePlaces, setMeet } from '../service.js';
 import { openSms, copyText, shareText, readClipboard, APP_URL, WEB_URL, joinLink, nameFromLink, phoneFromLocal, phoneToLocal, prettyPhone, openExternal } from '../lib/device.js';
-import { distM, fmtDist, timeAgo, mapsLink, fmtCoord, bearing, moveLabel, shareLocationText } from '../lib/location.js';
+import { distM, fmtDist, timeAgo, mapsLink, fmtCoord, bearing, moveLabel, shareLocationText, trailDistance, todayDistance } from '../lib/location.js';
+import MapView from './MapView.jsx';
 import { randId } from '../lib/crypto.js';
 import { nav } from '../nav.js';
 
@@ -206,6 +207,10 @@ export function MemberSheet({ gid, uid, close }) {
         <div className="stat"><b>{card.loc ? `±${Math.round(card.loc.acc)} m` : '–'}</b><span>Akurasi</span></div>
         <div className="stat"><b>{card.bat ? `${card.bat.level}%` : '–'}</b><span>{card.bat?.charging ? 'Ngecas' : 'Baterai'}</span></div>
       </div>
+      <Press className="card" style={{ padding: '10px 12px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left' }} onClick={() => { close(); setTimeout(() => openSheet(TrailSheet, { gid, uid }), 300); }}>
+        <span style={{ fontSize: 20 }}>👣</span>
+        <div style={{ flex: 1 }}><b style={{ fontSize: 14 }}>Jejak hari ini · {fmtDist(uid === meUid ? todayDistance() : trailDistance(card.trail)) || '0 m'}</b><div className="muted" style={{ fontSize: 12 }}>Tap buat liat jalurnya di peta</div></div>
+      </Press>
       <div className="list">
         <div className="row"><div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}><DoorOpen size={18} /></div>
           <div className="grow"><div className="t1">{card.room ? card.room.name : 'Ruangan nggak diketahui'}</div>
@@ -232,11 +237,13 @@ export function EditProfileSheet({ close }) {
   const [phone, setPhone] = useState(phoneToLocal(p.phone));
   const [color, setColor] = useState(p.color);
   const [status, setStatus] = useState(p.status || '');
+  const [emoji, setEmoji] = useState(p.emoji || '');
   const [err, setErr] = useState('');
   async function save() {
     if (name.trim().length < 2) { setErr('Nama minimal 2 huruf'); sfx('error'); return; }
     const n = phone.trim() ? phoneFromLocal(phone) : '';
     if (phone.trim() && !n) { setErr('Nomor HP belum bener'); sfx('error'); return; }
+    S().profile.emoji !== (emoji || undefined) && (await import('../store.js')).set({ profile: { ...S().profile, emoji: emoji || undefined } });
     await createProfile({ name, phone: n, color, status: status.trim().slice(0, 40) });
     sfx('success'); buzz('success'); toast('Profil disimpan', 'ok'); close();
   }
@@ -244,7 +251,8 @@ export function EditProfileSheet({ close }) {
     <>
       <h3>Edit profil</h3>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
-        <div style={{ display: 'grid', placeItems: 'center' }}><Avatar name={name || '?'} color={color} size={72} /></div>
+        <div style={{ display: 'grid', placeItems: 'center' }}><Avatar name={name || '?'} color={color} emoji={emoji} size={72} /></div>
+        <div className="chip-row" style={{ justifyContent: 'center' }}>{['', '😎', '🦊', '🐯', '🐼', '🐸', '🦁', '👻', '🤖', '👽', '🐱', '🐶', '🦄', '🌸', '⚡'].map(e => <Press key={e || 'x'} className={`chip ${emoji === e ? 'on' : ''}`} style={{ height: 38, fontSize: 18, padding: '0 10px' }} onClick={() => setEmoji(e)}>{e || 'Inisial'}</Press>)}</div>
         <div className="field"><label>Nama</label><input className="input" value={name} maxLength={24} onChange={e => { setName(e.target.value); setErr(''); }} /></div>
         <div className="field"><label>Nomor HP</label><div className="input-wrap"><span className="prefix">+{S().settings.countryCode}</span><input inputMode="tel" value={phone} onChange={e => { setPhone(e.target.value); setErr(''); }} /></div></div>
         <div className="field"><label>Status (kelihatan sama grup)</label>
@@ -289,9 +297,11 @@ export function SmsLocationSheet({ gid, sos = false, close }) {
   function send() {
     if (!myLoc) return;
     const t = new Date(myLoc.ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    const body = `${sos ? 'SOS! ' : ''}Lokasi ${name} (jam ${t}, akurasi ±${Math.round(myLoc.acc)} m):\n${fmtCoord(myLoc.lat, myLoc.lng)}\nhttps://maps.google.com/?q=${myLoc.lat.toFixed(6)},${myLoc.lng.toFixed(6)}${sos ? '\nTolong, aku butuh bantuan.' : ''}\n- dikirim dari Sinyal`;
+    const med = S().settings.med;
+    const medTxt = sos && med ? `\nInfo medis: ${[med.blood && 'gol. darah ' + med.blood, med.allergy && 'alergi ' + med.allergy, med.meds && 'obat ' + med.meds].filter(Boolean).join(', ')}` : '';
+    const body = `${sos ? 'SOS! ' : ''}Lokasi ${name} (jam ${t}, akurasi ±${Math.round(myLoc.acc)} m):\n${fmtCoord(myLoc.lat, myLoc.lng)}\nhttps://maps.google.com/?q=${myLoc.lat.toFixed(6)},${myLoc.lng.toFixed(6)}${sos ? '\nTolong, aku butuh bantuan.' : ''}${medTxt}\n- dikirim dari Sinyal`;
     sfx(sos ? 'ping' : 'confirm'); buzz(sos ? 'heavy' : 'success');
-    openSms(people.filter(p => picked.has(p.uid)).map(p => p.phone), body);
+    openSms([...people.filter(p => picked.has(p.uid)).map(p => p.phone), ...(sos ? (S().settings.emergency || []).map(c => c.phone.replace(/\D/g, '')) : [])], body);
     close();
   }
   return (
@@ -392,6 +402,14 @@ export function PlacesSheet({ gid, at, close }) {
             <div className="row" key={p.id}>
               <div className="row-ico" style={{ background: 'var(--cyan-soft)', color: 'var(--cyan)' }}><MapPin size={18} /></div>
               <div className="grow"><div className="t1">{p.name}</div><div className="t2">radius {p.r} m{myLoc ? ` · ${fmtDist(distM(myLoc, p))} dari kamu` : ''}</div></div>
+              <button className="icon-btn ghost" aria-label="Pengingat" onClick={() => {
+                const cur = (S().settings.reminders || {})[p.id] || '';
+                const note = window.prompt(`Ingetin kamu apa pas sampai di ${p.name}? (kosongin buat hapus)`, cur);
+                if (note === null) return;
+                const r = { ...(S().settings.reminders || {}) };
+                if (note.trim()) r[p.id] = note.trim().slice(0, 80); else delete r[p.id];
+                setSetting('reminders', r); sfx('confirm'); toast(note.trim() ? `Pengingat dipasang di ${p.name}` : 'Pengingat dihapus', 'ok');
+              }}>{(S().settings.reminders || {})[p.id] ? '🔔' : '🔕'}</button>
               <button className="icon-btn ghost" onClick={async () => { await savePlaces(gid, places.filter(x => x.id !== p.id)); sfx('cancel'); }}><Trash2 size={17} color="var(--danger)" /></button>
             </div>
           ))}
@@ -420,6 +438,22 @@ export function MapPointSheet({ gid, at, close }) {
         <button className="btn primary block" onClick={async () => { await setMeet(gid, { lat: +at.lat.toFixed(6), lng: +at.lng.toFixed(6), label: label.trim() || 'Titik kumpul' }); sfx('success'); close(); }}><Flag size={18} /> Jadikan titik kumpul</button>
         <button className="btn secondary block" onClick={() => { close(); setTimeout(() => openSheet(PlacesSheet, { gid, at }), 300); }}><MapPin size={18} /> Simpan sebagai tempat</button>
         <button className="btn ghost block" onClick={() => { openExternal(mapsLink(at.lat, at.lng)); }}><Navigation size={18} /> Arahkan ke sini</button>
+      </div>
+    </>
+  );
+}
+
+// A member's breadcrumb trail on a small map.
+export function TrailSheet({ gid, uid }) {
+  const card = useStore(s => s.members[gid]?.[uid]);
+  if (!card) return null;
+  const d = trailDistance(card.trail);
+  return (
+    <>
+      <h3>👣 Jejak {card.name}</h3>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>{(card.trail || []).length} titik · {fmtDist(d) || '0 m'} hari ini (12 jam terakhir)</p>
+      <div style={{ height: 380, borderRadius: 18, overflow: 'hidden', position: 'relative', display: 'flex', border: '1px solid var(--line)' }}>
+        <MapView people={[{ key: uid, uid, gid, card }]} fitKey={'trail' + uid} onSelect={() => {}} />
       </div>
     </>
   );

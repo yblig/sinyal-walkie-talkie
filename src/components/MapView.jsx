@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { Crosshair, Maximize, Layers as LayersIcon, Footprints } from 'lucide-react';
-import { getTrail } from '../lib/location.js';
+import { getTrail, distM, fmtDist } from '../lib/location.js';
+import { CachedTileLayer } from '../lib/offlinemap.js';
+export { TILES };
 import { useStore, isOnline } from '../store.js';
 import { initials } from './ui.jsx';
 import { tapFx } from '../lib/sfx.js';
@@ -35,12 +37,31 @@ function markerHtml(card, online, talking) {
 }
 
 // people: [{ key, uid, gid, card }]
-export default function MapView({ people, onSelect, fitKey, places = [], meet = null, onLongPress, extras = [], noMe = false, noTrails = false }) {
+export default function MapView({ people, onSelect, fitKey, places = [], meet = null, onLongPress, extras = [], noMe = false, noTrails = false, onMap, measure = false }) {
   const box = useRef(null);
   const mapRef = useRef(null);
   const layer = useRef({ markers: new Map(), circles: new Map(), trails: new Map(), me: null, meCircle: null, tiles: null, mode: null, places: [], meet: null, myTrail: null, extras: [] });
   const [showTrail, setShowTrail] = React.useState(false);
   const lpRef = useRef(onLongPress); lpRef.current = onLongPress;
+  const onMapRef = useRef(onMap); onMapRef.current = onMap;
+  const measureRef = useRef(measure); measureRef.current = measure;
+  const meas = useRef({ pts: [], line: null, dots: [], label: null });
+  const [measTotal, setMeasTotal] = React.useState(0);
+  function addMeasure(ll) {
+    const map = mapRef.current, m = meas.current;
+    m.pts.push(ll);
+    m.dots.push(L.circleMarker(ll, { radius: 6, color: '#fff', weight: 2, fillColor: '#ff7a1a', fillOpacity: 1 }).addTo(map));
+    if (m.line) m.line.setLatLngs(m.pts); else m.line = L.polyline(m.pts, { color: '#ff7a1a', weight: 4, dashArray: '8 6' }).addTo(map);
+    let d = 0; for (let i = 1; i < m.pts.length; i++) d += distM({ lat: m.pts[i - 1].lat, lng: m.pts[i - 1].lng }, { lat: m.pts[i].lat, lng: m.pts[i].lng });
+    setMeasTotal(d);
+  }
+  useEffect(() => {
+    if (measure) return;
+    const map = mapRef.current, m = meas.current;
+    if (!map) return;
+    m.dots.forEach(x => map.removeLayer(x)); if (m.line) map.removeLayer(m.line);
+    meas.current = { pts: [], line: null, dots: [] }; setMeasTotal(0);
+  }, [measure]);
   const myLoc = useStore(s => s.myLoc);
   const themeSetting = useStore(s => s.settings.theme);
   const rx = useStore(s => s.rx);
@@ -54,6 +75,8 @@ export default function MapView({ people, onSelect, fitKey, places = [], meet = 
     const map = L.map(box.current, { zoomControl: false, attributionControl: true, maxZoom: 21, zoomSnap: 0.5 }).setView([-2.5, 118], 4);
     mapRef.current = map;
     map.on('contextmenu', e => lpRef.current?.(e.latlng));
+    map.on('click', e => { if (measureRef.current) addMeasure(e.latlng); });
+    onMapRef.current?.(map);
     setTimeout(() => map.invalidateSize(), 120);
     const ro = new ResizeObserver(() => map.invalidateSize());
     ro.observe(box.current);
@@ -64,7 +87,7 @@ export default function MapView({ people, onSelect, fitKey, places = [], meet = 
     const map = mapRef.current, l = layer.current;
     if (!map || l.mode === mode) return;
     if (l.tiles) map.removeLayer(l.tiles);
-    l.tiles = L.tileLayer(TILES[mode], { maxZoom: 21, maxNativeZoom: mode === 'esri' ? 18 : 19, attribution: ATTR[mode], className: mode === 'dark' ? 'tiles-dark' : '' }).addTo(map);
+    l.tiles = new CachedTileLayer(TILES[mode], { maxZoom: 21, maxNativeZoom: mode === 'esri' ? 18 : 19, attribution: ATTR[mode], className: mode === 'dark' ? 'tiles-dark' : '' }).addTo(map);
     l.mode = mode;
   }
   const resolveMode = () => (STYLES[styleIdx] === 'base' ? themeMode() : STYLES[styleIdx]);
@@ -175,6 +198,7 @@ export default function MapView({ people, onSelect, fitKey, places = [], meet = 
   return (
     <div className="map-wrap">
       <div ref={box} className="map" />
+      {measure && <div className="measure-pill">📏 {measTotal ? fmtDist(measTotal) : 'Tap titik-titik di peta'}</div>}
       <div className="map-fabs">
         <button className="map-fab" aria-label="Lokasi saya" onClick={() => { tapFx(); const l = layer.current; if (l.me) mapRef.current.setView(l.me.getLatLng(), 19); }}><Crosshair size={20} /></button>
         <button className="map-fab" aria-label="Semua" onClick={() => { tapFx(); fit(true); }}><Maximize size={19} /></button>

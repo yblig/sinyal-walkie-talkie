@@ -10,6 +10,7 @@ import { nav } from '../nav.js';
 import { sfx, buzz, tapFx } from '../lib/sfx.js';
 import { toast } from '../store.js';
 import { isIOS, isStandalone, isWeb } from '../lib/device.js';
+import PushCard from '../components/PushCard.jsx';
 import { storage } from '../lib/storage.js';
 import { Share as ShareIcon, PlusSquare, X as XIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -38,7 +39,7 @@ function ChannelCard({ g, i }) {
         <LcdBadge gid={g.gid} color={g.color} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <b style={{ fontFamily: 'var(--display)', fontSize: 17, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</b>
+            <b style={{ fontFamily: 'var(--display)', fontSize: 17, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.emoji ? g.emoji + ' ' : ''}{g.name}</b>
             {g.pinned && <span title="Dipin">📌</span>}{g.muted && <span title="Dibisukan">🔕</span>}
             {g.unread > 0 && <span className="badge" style={g.muted ? { background: 'var(--surface3)', color: 'var(--text2)' } : undefined}>{g.unread}</span>}
           </div>
@@ -96,6 +97,7 @@ export default function Channels() {
       <div className="scroll tab-pad">
         <div className="pad" style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
           <InstallHint />
+          <PushCard />
           {invites.map(inv => <InviteCard key={inv.id} inv={inv} />)}
           {groups.map((g, i) => <ChannelCard key={g.gid} g={g} i={i} />)}
           {!groups.length && (

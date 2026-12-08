@@ -1,6 +1,7 @@
+import { Capacitor } from '@capacitor/core';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2, Send, MessageSquare, ShieldCheck, MapPin } from 'lucide-react';
+import { ArrowLeft, UserPlus, Radio as RadioIcon, Map as MapIcon, LayoutGrid, Users, Play, Pause, Bell, Siren, LogOut, Pencil, MapPinOff, DoorOpen, Plus, BatteryMedium, BatteryCharging, Navigation, Check, Wand2, Lock, CheckCheck, Clock3, Footprints, X, Loader2, Send, MessageSquare, ShieldCheck, MapPin, Search } from 'lucide-react';
 import { useStore, S, isOnline, set, toast, myCurrentRoom, EMPTY, EMPTY_A, useShallow2, patchGroup } from '../store.js';
 import { Avatar, Seg, Empty, RadioArt, HouseArt, MapArt, openSheet, confirmDialog, Press, Conn, ConnBanner, Toggle } from '../components/ui.jsx';
 import { openInvite, MemberSheet, LcdBadge, SmsLocationSheet, PlacesSheet, MapPointSheet } from '../components/sheets.jsx';
@@ -8,11 +9,13 @@ import { setMeet } from '../service.js';
 import { moveLabel, shareLocationText } from '../lib/location.js';
 import { shareText } from '../lib/device.js';
 import PTT from '../components/PTT.jsx';
-import MapView from '../components/MapView.jsx';
+import MapView, { TILES } from '../components/MapView.jsx';
+import { saveArea } from '../lib/offlinemap.js';
+import { SafeTimerSheet } from '../components/Safety.jsx';
 import PlanCanvas, { RoomIcon } from '../components/PlanCanvas.jsx';
 import { player, fmtDur, releaseMicSoon } from '../lib/voice.js';
-import { setActiveGroup, sendPing, sendMsg, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
-import { FeedList, Composer } from '../components/Feed.jsx';
+import { msgLabel, setActiveGroup, sendPing, sendMsg, leaveGroup, renameGroup, frequency, channelNumber, addRoomSamples } from '../service.js';
+import { FeedList, Composer, VoiceFxChip } from '../components/Feed.jsx';
 import GameTab from '../game/GameTab.jsx';
 import { useGame } from '../game/engine.js';
 import { distM, fmtDist, timeAgo, fmtCoord } from '../lib/location.js';
@@ -43,6 +46,75 @@ function CallSheet({ gid, close }) {
         }}>
           <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}><MapPin size={18} /></div>
           <div className="grow"><div className="t1">Check-in di sini</div><div className="t2">{myLoc ? `Kirim lokasi kamu sekarang (±${Math.round(myLoc.acc)} m)` : 'Nunggu GPS…'}</div></div></Press>
+        <Press className="row" onClick={() => { close(); setTimeout(() => openSheet(PollSheet, { gid }), 300); }}>
+          <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>📊</div>
+          <div className="grow"><div className="t1">Bikin voting</div><div className="t2">Tanya tim, semua tinggal pilih</div></div></Press>
+        <Press className="row" onClick={() => { close(); setTimeout(() => openSheet(EventSheet, { gid }), 300); }}>
+          <div className="row-ico" style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}>📅</div>
+          <div className="grow"><div className="t1">Bikin agenda</div><div className="t2">Ngumpul jam berapa, di mana. Ada pengingat 15 menit sebelumnya</div></div></Press>
+      </div>
+    </>
+  );
+}
+
+function PollSheet({ gid, close }) {
+  const [q, setQ] = useState('');
+  const [opts, setOpts] = useState(['', '']);
+  const ok = q.trim() && opts.filter(o => o.trim()).length >= 2;
+  return (
+    <>
+      <h3>Bikin voting</h3>
+      <div className="sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+        <input className="input" placeholder="Pertanyaan, misal: Makan di mana?" value={q} maxLength={80} onChange={e => setQ(e.target.value)} />
+        {opts.map((o, i) => <input key={i} className="input" placeholder={`Pilihan ${i + 1}`} value={o} maxLength={40} onChange={e => setOpts(a => a.map((x, j) => (j === i ? e.target.value : x)))} />)}
+        {opts.length < 5 && <button className="btn ghost sm" onClick={() => setOpts(a => [...a, ''])}><Plus size={15} /> Tambah pilihan</button>}
+        <button className="btn primary block" disabled={!ok} onClick={async () => { await sendMsg(gid, 'poll', { q: q.trim(), opts: opts.map(o => o.trim()).filter(Boolean) }); sfx('sent'); close(); }}>Kirim voting</button>
+      </div>
+    </>
+  );
+}
+
+function EventSheet({ gid, close }) {
+  const [title, setTitle] = useState('');
+  const [place, setPlace] = useState('');
+  const d0 = new Date(Date.now() + 3600000); d0.setMinutes(0, 0, 0);
+  const pad = n => String(n).padStart(2, '0');
+  const [when, setWhen] = useState(`${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}T${pad(d0.getHours())}:00`);
+  return (
+    <>
+      <h3>Bikin agenda</h3>
+      <div className="sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+        <input className="input" placeholder="Acara, misal: Futsal bareng" value={title} maxLength={60} onChange={e => setTitle(e.target.value)} />
+        <input className="input" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
+        <input className="input" placeholder="Tempat (opsional)" value={place} maxLength={60} onChange={e => setPlace(e.target.value)} />
+        <button className="btn primary block" disabled={!title.trim() || !when} onClick={async () => { await sendMsg(gid, 'event', { title: title.trim(), at: new Date(when).getTime(), place: place.trim() || undefined }); sfx('sent'); close(); }}>Kirim agenda</button>
+      </div>
+    </>
+  );
+}
+
+function SearchSheet({ gid, close }) {
+  const msgs = useStore(s => s.messages[gid] || EMPTY_A);
+  const [q, setQ] = useState('');
+  const [starOnly, setStarOnly] = useState(false);
+  const ql = q.trim().toLowerCase();
+  const hits = msgs.filter(m => (!starOnly || m.starred) && (!ql || [m.text, m.caption, m.name, m.title, m.q, m.place].filter(Boolean).join(' ').toLowerCase().includes(ql))).slice(-60).reverse();
+  return (
+    <>
+      <h3>Cari pesan</h3>
+      <div style={{ display: 'flex', gap: 8, margin: '10px 0' }}>
+        <input className="input" autoFocus placeholder="Ketik kata…" value={q} onChange={e => setQ(e.target.value)} />
+        <button className={`btn ${starOnly ? 'primary' : 'secondary'}`} style={{ width: 52, padding: 0 }} onClick={() => setStarOnly(v => !v)} aria-label="Berbintang">⭐</button>
+      </div>
+      <div className="sheet-body">
+        {hits.length ? <div className="list">{hits.map(m => (
+          <Press key={m.id} className="row" onClick={() => { close(); setTimeout(() => { const el = document.getElementById('m-' + m.id); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.classList.add('hl'); setTimeout(() => el?.classList.remove('hl'), 1600); }, 350); }}>
+            <Avatar name={m.name} color={m.color} emoji={m.emoji} size={34} />
+            <div className="grow"><div className="t1" style={{ fontSize: 14 }}>{m.starred ? '⭐ ' : ''}{m.mine ? 'Kamu' : m.name}</div><div className="t2">{msgLabel(m)}</div></div>
+            <span className="muted" style={{ fontSize: 11 }}>{new Date(m.ts).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+          </Press>
+        ))}</div> : <p className="muted" style={{ fontSize: 13.5 }}>{starOnly ? 'Belum ada pesan berbintang. Tahan lama pesan → Bintangin.' : 'Nggak ketemu.'}</p>}
+        <div style={{ height: 8 }} />
       </div>
     </>
   );
@@ -83,6 +155,7 @@ function RadioTab({ gid }) {
           <span className={`led ${tx ? 'tx' : ''}`}><i />TX</span>
           <span className={`led ${rx ? 'rx' : ''}`}><i />RX</span>
           <span className="led">{frequency(gid)}</span>
+          <VoiceFxChip />
         </div>
       </div>
     </div>
@@ -110,9 +183,12 @@ function MapTab({ gid }) {
   const withLoc = people.filter(p => p.card.loc);
   const conn = useStore(s => s.conn);
   const g = useStore(s => s.groups[gid]);
+  const [measure, setMeasure] = useState(false);
+  const [saving, setSaving] = useState(null);
+  const mapRef = useRef(null);
   return (
     <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
-      <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })}
+      <MapView people={people} fitKey={fitKey} onSelect={p => openSheet(MemberSheet, { gid, uid: p.uid })} onMap={m => { mapRef.current = m; }} measure={measure}
         places={g?.places || []} meet={g?.meet || null} onLongPress={at => { buzz('medium'); openSheet(MapPointSheet, { gid, at }); }} />
       {myLoc && <div className="acc-pill"><span style={{ width: 8, height: 8, borderRadius: 4, background: myLoc.acc < 10 ? 'var(--green)' : myLoc.acc < 30 ? 'var(--yellow)' : 'var(--danger)' }} /> GPS ±{Math.round(myLoc.acc)} m</div>}
       <div className="map-panel">
@@ -122,6 +198,15 @@ function MapTab({ gid }) {
           {g?.meet ? <Press className="chip" onClick={async () => { await setMeet(gid, null); sfx('cancel'); }}>🚩 Hapus titik kumpul</Press>
             : <Press className="chip" onClick={() => { if (myLoc) openSheet(MapPointSheet, { gid, at: { lat: myLoc.lat, lng: myLoc.lng } }); else toast('Tahan lama di peta buat pilih titik', 'info'); }}>🚩 Titik kumpul</Press>}
           <Press className="chip" onClick={() => { if (myLoc) shareText(shareLocationText(S().profile.name, myLoc), 'Lokasi'); }}><Send size={15} /> Bagikan lokasiku</Press>
+          <Press className={`chip ${measure ? 'on' : ''}`} onClick={() => setMeasure(v => !v)}>📏 {measure ? 'Selesai ukur' : 'Ukur jarak'}</Press>
+          <Press className="chip" onClick={() => openSheet(SafeTimerSheet, { gid })}>⏱️ Timer aman</Press>
+          <Press className="chip" onClick={async () => {
+            const map = mapRef.current; if (!map) return;
+            const z = map.getZoom(); if (z < 13) { toast('Zoom in dulu ke area yang mau disimpan', 'info'); return; }
+            toast('Nyimpen peta area ini…', 'info', 2000);
+            try { const r = await saveArea(map.getBounds(), TILES.dark, p => setSaving(Math.round(p * 100))); setSaving(null); sfx('success'); toast(`Peta offline kesimpen (${r.tiles} kotak). Bisa dibuka tanpa internet`, 'ok', 4000); }
+            catch { setSaving(null); toast('Gagal nyimpen peta', 'err'); }
+          }}>💾 {saving != null ? `Nyimpen ${saving}%` : 'Simpan peta offline'}</Press>
         </div>
         {conn !== 'online' && (
           <div className="card" style={{ padding: 12, marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
@@ -330,12 +415,43 @@ function MembersTab({ gid }) {
   function rename() {
     openSheet(({ close }) => {
       const [name, setName] = useState(g.name);
+      const [emoji, setEmoji] = useState(g.emoji || '');
+      const [desc, setDesc] = useState(g.desc || '');
       return (<>
-        <h3>Ganti nama grup</h3>
-        <input className="input" style={{ marginTop: 12 }} autoFocus value={name} maxLength={28} onChange={e => setName(e.target.value)} />
-        <button className="btn primary block" style={{ marginTop: 14 }} disabled={name.trim().length < 2} onClick={async () => { await renameGroup(gid, name.trim(), g.color); sfx('success'); close(); }}>Simpan</button>
+        <h3>Edit grup</h3>
+        <div className="sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+          <input className="input" autoFocus value={name} maxLength={28} onChange={e => setName(e.target.value)} />
+          <div className="chip-row">{['', '👨‍👩‍👧‍👦', '⚽', '🏕️', '🎮', '🏫', '💼', '🏍️', '🎉', '🙏', '🔥', '🌙'].map(e => <Press key={e || 'none'} className={`chip ${emoji === e ? 'on' : ''}`} style={{ height: 40, fontSize: 20 }} onClick={() => setEmoji(e)}>{e || 'Tanpa'}</Press>)}</div>
+          <textarea className="input" rows={3} style={{ height: 'auto', padding: 12, resize: 'none' }} placeholder="Deskripsi / aturan grup (opsional)" value={desc} maxLength={200} onChange={e => setDesc(e.target.value)} />
+          <button className="btn primary block" disabled={name.trim().length < 2} onClick={async () => { await renameGroup(gid, name.trim(), g.color, { emoji: emoji || null, desc: desc.trim() || null }); sfx('success'); close(); }}>Simpan</button>
+        </div>
       </>);
     });
+  }
+  function stats() {
+    const msgs = S().messages[gid] || [];
+    const week = msgs.filter(m => Date.now() - m.ts < 7 * 864e5 && !m.local);
+    const by = {};
+    week.forEach(m => { const r = by[m.from] ||= { name: m.mine ? 'Kamu' : m.name, n: 0, voice: 0 }; r.n++; if (m.type === 'voice') r.voice += m.dur || 0; });
+    const hours = Array(24).fill(0); week.forEach(m => hours[new Date(m.ts).getHours()]++);
+    const peak = hours.indexOf(Math.max(...hours));
+    const rows = Object.values(by).sort((a, b) => b.n - a.n);
+    openSheet(() => (<>
+      <h3>📊 Statistik 7 hari</h3>
+      <div className="stat-grid" style={{ margin: '12px 0' }}>
+        <div className="stat"><b>{week.length}</b><span>Pesan</span></div>
+        <div className="stat"><b>{Math.round(rows.reduce((s, r) => s + r.voice, 0) / 60)}</b><span>Menit suara</span></div>
+        <div className="stat"><b>{week.length ? `${String(peak).padStart(2, '0')}.00` : '–'}</b><span>Paling rame</span></div>
+      </div>
+      <div className="list">{rows.map((r, i) => <div className="row" key={r.name + i}><b className="mono" style={{ width: 22 }}>{i === 0 ? '🏆' : i + 1}</b><div className="grow"><div className="t1">{r.name}</div><div className="t2">{r.n} pesan · {Math.round(r.voice)} dtk suara</div></div></div>)}</div>
+    </>));
+  }
+  function exportChat() {
+    const msgs = S().messages[gid] || [];
+    const txt = `Chat ${g.name} (Sinyal)\n\n` + msgs.map(m => `[${new Date(m.ts).toLocaleString('id-ID')}] ${m.mine ? 'Kamu' : m.name}: ${msgLabel(m)}`).join('\n');
+    if (Capacitor.isNativePlatform()) shareText(txt, `Chat ${g.name}`);
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = `chat-${g.name.replace(/[^\w]+/g, '-')}.txt`; a.click(); }
+    sfx('success');
   }
   return (
     <div className="scroll">
@@ -343,7 +459,8 @@ function MembersTab({ gid }) {
         <div className="card" style={{ padding: 14, display: 'flex', gap: 14, alignItems: 'center', marginTop: 8 }}>
           <LcdBadge gid={gid} color={g.color} size={58} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <b style={{ fontFamily: 'var(--display)', fontSize: 17 }}>{g.name}</b>
+            <b style={{ fontFamily: 'var(--display)', fontSize: 17 }}>{g.emoji ? g.emoji + ' ' : ''}{g.name}</b>
+            {g.desc && <div style={{ fontSize: 13, marginTop: 2 }}>{g.desc}</div>}
             <div className="mono muted" style={{ fontSize: 11.5 }}>CH {String(channelNumber(gid)).padStart(2, '0')} · {frequency(gid)} MHz</div>
             <div className="muted" style={{ fontSize: 12, marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}><Lock size={11} /> AES-256 end-to-end</div>
           </div>
@@ -374,7 +491,9 @@ function MembersTab({ gid }) {
         <div className="list">
           <div className="row"><div className="row-ico" style={{ background: 'var(--surface2)' }}>🔕</div><div className="grow"><div className="t1">Bisukan grup</div><div className="t2">Nggak bunyi & nggak auto-putar (SOS tetap bunyi)</div></div><Toggle on={!!g.muted} onChange={v => patchGroup(gid, { muted: v })} /></div>
           <div className="row"><div className="row-ico" style={{ background: 'var(--surface2)' }}>📌</div><div className="grow"><div className="t1">Pin di atas</div><div className="t2">Grup ini selalu paling atas</div></div><Toggle on={!!g.pinned} onChange={v => patchGroup(gid, { pinned: v })} /></div>
-          {isAdmin && <Press className="row" onClick={rename}><div className="row-ico" style={{ background: 'var(--surface2)' }}><Pencil size={17} /></div><div className="grow"><div className="t1">Ganti nama grup</div></div></Press>}
+          <Press className="row" onClick={stats}><div className="row-ico" style={{ background: 'var(--surface2)' }}>📊</div><div className="grow"><div className="t1">Statistik grup</div><div className="t2">Siapa paling aktif minggu ini</div></div></Press>
+          <Press className="row" onClick={exportChat}><div className="row-ico" style={{ background: 'var(--surface2)' }}>📤</div><div className="grow"><div className="t1">Ekspor chat</div><div className="t2">Simpan riwayat jadi file teks</div></div></Press>
+          {isAdmin && <Press className="row" onClick={rename}><div className="row-ico" style={{ background: 'var(--surface2)' }}><Pencil size={17} /></div><div className="grow"><div className="t1">Edit grup</div><div className="t2">Nama, emoji, deskripsi</div></div></Press>}
           <Press className="row" onClick={leave}><div className="row-ico" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}><LogOut size={17} /></div><div className="grow"><div className="t1" style={{ color: 'var(--danger)' }}>Keluar dari grup</div></div></Press>
         </div>
       </div>
@@ -383,9 +502,9 @@ function MembersTab({ gid }) {
 }
 
 // ---------------------------------------------------------------- screen
-export default function Channel({ gid }) {
+export default function Channel({ gid, tab: initialTab }) {
   const g = useStore(s => s.groups[gid]);
-  const [tab, setTab] = useState('radio');
+  const [tab, setTab] = useState(initialTab || 'radio');
   const simple = useStore(s => s.settings.simple);
   const gameLive = useGame(s => !!s.games[gid] && s.games[gid].phase !== 'end');
   const people = usePeople(gid);
@@ -399,9 +518,10 @@ export default function Channel({ gid }) {
         <button className="icon-btn" onClick={() => { sfx('back'); nav.pop(); }}><ArrowLeft size={20} /></button>
         <LcdBadge gid={gid} color={g.color} size={42} />
         <div className="title">
-          <h2>{g.name}</h2>
+          <h2>{g.emoji ? g.emoji + ' ' : ''}{g.name}</h2>
           <div className="sub"><span style={{ color: online > 1 ? 'var(--green)' : undefined }}>{online}/{people.length} online</span><span>·</span><Conn /></div>
         </div>
+        <button className="icon-btn" onClick={() => { tapFx(); openSheet(SearchSheet, { gid }); }} aria-label="Cari"><Search size={19} /></button>
         <button className="icon-btn" onClick={() => { tapFx(); openInvite(gid); }} aria-label="Undang"><UserPlus size={20} /></button>
       </div>
       <div className="pad" style={{ paddingBottom: 8 }}>

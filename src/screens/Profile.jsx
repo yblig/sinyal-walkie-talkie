@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
-import { Accessibility, Type, KeyRound, MoonStar, Megaphone, Waves, Gauge, Vibrate as VibrateIco, BatteryCharging, Smartphone, Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
-import { useStore, S, set, setSetting, toast, DEFAULT_SETTINGS } from '../store.js';
+import { Palette, Moon as MoonIco, Volume1, Wifi as WifiIco, HeartPulse, PhoneCall, Music, Accessibility, Type, KeyRound, MoonStar, Megaphone, Waves, Gauge, Vibrate as VibrateIco, BatteryCharging, Smartphone, Download, Globe, Pencil, MapPin, Ghost, Crosshair, DoorOpen, Hand, Play, Volume2, Radio, Vibrate, Bell, Moon, Server, ShieldCheck, Info, Trash2, ChevronRight, Check, Wifi } from 'lucide-react';
+import { useStore, S, set, setSetting, toast, DEFAULT_SETTINGS, EMPTY_A } from '../store.js';
 import { Avatar, Toggle, openSheet, confirmDialog, Press, Conn, Logo } from '../components/ui.jsx';
 import { EditProfileSheet } from '../components/sheets.jsx';
 import { BackupSheet } from '../components/Backup.jsx';
+import { turnOnPush } from '../components/PushCard.jsx';
+import { pushSupported } from '../lib/push.js';
+import { todayDistance, fmtDist } from '../lib/location.js';
+import { keepAliveSupported as volSupported } from '../lib/keepalive.js';
+import { sfx as playSfx } from '../lib/sfx.js';
 import { speak } from '../service.js';
 import { BROKERS } from '../lib/net.js';
 import { prettyPhone, isWeb, APP_URL, WEB_URL, openExternal, shareText } from '../lib/device.js';
@@ -82,6 +87,51 @@ function SecuritySheet() {
   );
 }
 
+function EmergencySheet({ close }) {
+  const list = useStore(s => s.settings.emergency) || EMPTY_A;
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  return (
+    <>
+      <h3>Kontak darurat</h3>
+      <p className="muted" style={{ fontSize: 13.5, margin: '4px 0 12px' }}>Ikut dapet SMS lokasi pas kamu SOS, dan ada tombol teleponnya di layar SOS. Nggak harus pakai Sinyal.</p>
+      <div className="sheet-body">
+        {list.length > 0 && <div className="list" style={{ marginBottom: 12 }}>{list.map(c => (
+          <div className="row" key={c.phone}><div className="grow"><div className="t1">{c.name}</div><div className="t2">{c.phone}</div></div>
+            <button className="icon-btn ghost" onClick={() => setSetting('emergency', list.filter(x => x.phone !== c.phone))}><Trash2 size={17} color="var(--danger)" /></button></div>
+        ))}</div>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input className="input" placeholder="Nama (misal: Papa)" value={name} maxLength={24} onChange={e => setName(e.target.value)} />
+          <input className="input" inputMode="tel" placeholder="Nomor HP" value={phone} onChange={e => setPhone(e.target.value.replace(/[^\d+ ]/g, ''))} />
+          <button className="btn primary block" disabled={!name.trim() || phone.replace(/\D/g, '').length < 8} onClick={() => { setSetting('emergency', [...list, { name: name.trim(), phone: phone.trim() }].slice(0, 5)); setName(''); setPhone(''); sfx('success'); }}>Tambah</button>
+        </div>
+        <div style={{ height: 10 }} />
+      </div>
+    </>
+  );
+}
+
+function MedSheet({ close }) {
+  const st = S().settings;
+  const [m, setM] = useState(st.med || { blood: '', allergy: '', meds: '', note: '' });
+  const [share, setShare] = useState(st.medShare !== false);
+  return (
+    <>
+      <h3>🩺 Info medis</h3>
+      <p className="muted" style={{ fontSize: 13.5, margin: '4px 0 12px' }}>Ditampilin ke anggota grup pas kamu SOS, biar yang nolong tau.</p>
+      <div className="sheet-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="chip-row">{['A', 'B', 'AB', 'O', 'A+', 'B+', 'O+', 'AB+', 'O-'].map(b => <Press key={b} className={`chip ${m.blood === b ? 'on' : ''}`} onClick={() => setM({ ...m, blood: m.blood === b ? '' : b })}>{b}</Press>)}</div>
+        <input className="input" placeholder="Alergi (misal: udang, penisilin)" value={m.allergy} maxLength={60} onChange={e => setM({ ...m, allergy: e.target.value })} />
+        <input className="input" placeholder="Obat rutin" value={m.meds} maxLength={60} onChange={e => setM({ ...m, meds: e.target.value })} />
+        <input className="input" placeholder="Catatan (misal: asma, diabetes)" value={m.note} maxLength={80} onChange={e => setM({ ...m, note: e.target.value })} />
+        <div className="row card"><div className="grow"><div className="t1">Bagikan ke grup</div><div className="t2">Terenkripsi, cuma anggota grup</div></div><Toggle on={share} onChange={setShare} /></div>
+        <button className="btn primary block" onClick={() => { setSetting('med', m); setSetting('medShare', share); sfx('success'); toast('Info medis disimpan', 'ok'); setTimeout(() => Object.keys(S().groups).forEach(publishMember), 100); close(); }}>Simpan</button>
+        <div style={{ height: 6 }} />
+      </div>
+    </>
+  );
+}
+
 export default function Profile() {
   const me = useStore(s => s.profile);
   const st = useStore(s => s.settings);
@@ -108,10 +158,11 @@ export default function Profile() {
       <div className="scroll tab-pad">
         <div className="pad">
           <Press className="card" style={{ padding: 16, display: 'flex', gap: 14, alignItems: 'center', width: '100%', textAlign: 'left' }} onClick={() => openSheet(EditProfileSheet)}>
-            <Avatar name={me.name} color={me.color} size={64} />
+            <Avatar name={me.name} color={me.color} emoji={me.emoji} size={64} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <b style={{ fontFamily: 'var(--display)', fontSize: 20 }}>{me.name}</b>
               {me.status && <div style={{ fontSize: 13, fontWeight: 600 }}>💬 {me.status}</div>}
+              <div className="muted" style={{ fontSize: 12.5 }}>👣 Hari ini {fmtDist(todayDistance()) || '0 m'}</div>
               <div className="muted" style={{ fontSize: 13.5 }}>{me.phone ? prettyPhone(me.phone) : 'Nomor belum diisi'}</div>
               <div className="muted" style={{ fontSize: 12.5 }}>{groups} grup</div>
             </div>
@@ -124,6 +175,8 @@ export default function Profile() {
               title="Bagikan lokasi ke grup" sub={st.shareLocation ? (locStatus === 'denied' ? 'Izin lokasi ditolak' : myLoc ? `Aktif · akurasi ±${Math.round(myLoc.acc)} m` : 'Nyari sinyal GPS…') : 'Mode hantu, lokasi disembunyikan'}
               right={<Toggle on={st.shareLocation} onChange={toggle('shareLocation', v => { v ? startLocation() : stopLocation(); setTimeout(() => Object.keys(S().groups).forEach(publishMember), 100); })} />} />
             <Row icon={Crosshair} title="Akurasi tinggi" sub="GPS + Wi-Fi + sensor, paling presisi (lebih boros baterai)" right={<Toggle on={st.highAccuracy} onChange={toggle('highAccuracy', () => restartLocation())} />} />
+            <Row icon={PhoneCall} title="Kontak darurat" sub={(st.emergency || []).length ? (st.emergency || []).map(c => c.name).join(', ') : 'Ikut dikirimi SMS pas SOS'} right={<ChevronRight size={18} className="muted" />} onClick={() => openSheet(EmergencySheet)} />
+            <Row icon={HeartPulse} color="var(--danger)" bg="var(--danger-soft)" title="Info medis" sub={st.med?.blood || st.med?.allergy ? [st.med.blood && 'Gol. ' + st.med.blood, st.med.allergy && 'Alergi ' + st.med.allergy].filter(Boolean).join(' · ') : 'Muncul di layar SOS buat penolong'} right={<ChevronRight size={18} className="muted" />} onClick={() => openSheet(MedSheet)} />
             <Row icon={VibrateIco} title="Goyang HP buat SOS" sub="Goyang keras 3x → hitung mundur SOS" right={<Toggle on={st.shakeSos} onChange={toggle('shakeSos')} />} />
             <Row icon={DoorOpen} title="Deteksi ruangan" sub="Tebak ruangan dari sinyal Wi-Fi denah kamu" right={<Toggle on={st.roomDetect} onChange={toggle('roomDetect', v => (v ? startRoomLoop() : stopRoomLoop()))} />} />
           </div>
@@ -131,6 +184,9 @@ export default function Profile() {
           <div className="section-title">Tampilan</div>
           <div className="list">
             <Row icon={Accessibility} color="var(--primary)" bg="var(--primary-soft)" title="Mode Simpel" sub="Tombol & tulisan gede, menu lebih sedikit. Cocok buat orang tua." right={<Toggle on={st.simple} onChange={toggle('simple', v => { if (v && st.textSize < 1.2) setSetting('textSize', 1.2); if (!v) setSetting('textSize', 1); })} />} />
+            <Row icon={Palette} title="Warna tema" sub={{ orange: 'Oranye', blue: 'Biru', green: 'Hijau', purple: 'Ungu', pink: 'Pink' }[st.accent || 'orange']} right={<ChevronRight size={18} className="muted" />}
+              onClick={() => openSheet(ChoiceSheet, { title: 'Warna tema', value: st.accent || 'orange', onPick: v => setSetting('accent', v), options: [{ id: 'orange', label: '🟠 Oranye' }, { id: 'blue', label: '🔵 Biru' }, { id: 'green', label: '🟢 Hijau' }, { id: 'purple', label: '🟣 Ungu' }, { id: 'pink', label: '🩷 Pink' }] })} />
+            <Row icon={MoonIco} title="Mode malam merah" sub="Layar merah redup, mata nggak silau pas gelap-gelapan" right={<Toggle on={st.nightRed} onChange={toggle('nightRed')} />} />
             <Row icon={Type} title="Ukuran teks" sub={{ 1: 'Normal', 1.12: 'Besar', 1.2: 'Lebih besar', 1.3: 'Sangat besar' }[st.textSize] || 'Normal'} right={<ChevronRight size={18} className="muted" />}
               onClick={() => openSheet(ChoiceSheet, { title: 'Ukuran teks', value: st.textSize, onPick: v => setSetting('textSize', v), options: [{ id: 1, label: 'Normal' }, { id: 1.12, label: 'Besar' }, { id: 1.2, label: 'Lebih besar' }, { id: 1.3, label: 'Sangat besar' }] })} />
           </div>
@@ -140,7 +196,10 @@ export default function Profile() {
             {keepAliveSupported ? <>
               <Row icon={Smartphone} color="var(--green)" bg="var(--green-soft)" title="Tetap aktif pas app ditutup" sub="Pesan & lokasi tetap jalan. Ada notifikasi “Sinyal aktif”." right={<Toggle on={st.background} onChange={toggle('background')} />} />
               {!exempt && <Row icon={BatteryCharging} color="var(--yellow)" bg="color-mix(in srgb, var(--yellow) 15%, transparent)" title="Matikan penghemat baterai buat Sinyal" sub="Biar HP nggak matiin radio pas layar mati" right={<ChevronRight size={18} className="muted" />} onClick={requestBatteryExemption} />}
-            </> : <Row icon={Smartphone} title="Di browser, Sinyal cuma jalan pas web dibuka" sub="Lokasi terakhir kamu tetap kesimpen buat grup. Buat jalan di latar, pakai APK Android." />}
+            </> : <>
+              <Row icon={Bell} color="var(--primary)" bg="var(--primary-soft)" title="Notifikasi push" sub={me.push ? 'Aktif · HP bunyi walau app ditutup' : pushSupported() ? 'Tap buat nyalain (pesan suara & SOS tetap nyampe)' : 'Di iPhone: Tambah ke Layar Utama dulu'} right={me.push ? <Check size={18} color="var(--green)" /> : <ChevronRight size={18} className="muted" />} onClick={me.push ? undefined : turnOnPush} />
+              <Row icon={Smartphone} title="Suara di latar (web)" sub="Apple & browser nggak ngizinin web muter suara pas ditutup. Kamu dapet notif, tap → langsung keputar." />
+            </>}
           </div>
 
           <div className="section-title">Radio</div>
@@ -150,6 +209,10 @@ export default function Profile() {
               onClick={() => openSheet(ChoiceSheet, { title: 'Mode tombol PTT', value: st.pttMode, onPick: v => setSetting('pttMode', v), options: [{ id: 'hold', label: 'Tahan buat ngomong', sub: 'Kayak walkie-talkie asli' }, { id: 'tap', label: 'Ketuk mulai / ketuk kirim', sub: 'Enak buat ngomong panjang' }] })} />
             <Row icon={Play} title="Putar otomatis" sub="Pesan masuk langsung bunyi" right={<Toggle on={st.autoplay} onChange={toggle('autoplay')} />} />
             <Row icon={Radio} title="Bunyi radio" sub="Squelch, beep PTT & roger" right={<Toggle on={st.beeps} onChange={toggle('beeps')} />} />
+            <Row icon={Music} title="Nada pesan masuk" sub={{ incoming: 'Walkie-talkie', ping: 'Bleep polisi', join: 'Beep', roger: 'Roger', sent: 'Roger 2' }[st.tone || 'incoming']} right={<ChevronRight size={18} className="muted" />}
+              onClick={() => openSheet(ChoiceSheet, { title: 'Nada pesan masuk', value: st.tone || 'incoming', onPick: v => { setSetting('tone', v); setTimeout(() => playSfx(v), 300); }, options: [{ id: 'incoming', label: 'Walkie-talkie' }, { id: 'ping', label: 'Bleep polisi' }, { id: 'join', label: 'Beep' }, { id: 'roger', label: 'Roger' }, { id: 'sent', label: 'Roger 2' }] })} />
+            {volSupported && <Row icon={Volume1} title="Tombol volume = PTT" sub="Tahan tombol volume atas buat ngomong" right={<Toggle on={st.volPtt} onChange={toggle('volPtt')} />} />}
+            <Row icon={WifiIco} title="Hemat data" sub="Suara & foto lebih kecil, cocok buat kuota tipis" right={<Toggle on={st.dataSaver} onChange={toggle('dataSaver')} />} />
             <Row icon={Waves} title="Efek suara radio" sub="Suara pesan kayak HT beneran" right={<Toggle on={st.radioFx} onChange={toggle('radioFx')} />} />
             <Row icon={Gauge} title="Kecepatan putar" sub={`${st.speed || 1}x`} right={<ChevronRight size={18} className="muted" />}
               onClick={() => openSheet(ChoiceSheet, { title: 'Kecepatan putar', value: st.speed || 1, onPick: v => setSetting('speed', v), options: [{ id: 1, label: '1x normal' }, { id: 1.5, label: '1.5x' }, { id: 2, label: '2x cepat' }] })} />

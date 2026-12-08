@@ -27,10 +27,12 @@ export const DEFAULT_SETTINGS = {
   quiet: false, quietFrom: 22, quietTo: 6,
   simple: false,       // big-button mode
   textSize: 1,
-  shakeSos: false
+  shakeSos: false,
+  tone: 'incoming', accent: 'orange', nightRed: false, volPtt: false, dataSaver: false,
+  med: null, medShare: true, emergency: [], reminders: {}
 };
 
-const PERSIST = ['profile', 'identity', 'groups', 'members', 'messages', 'settings', 'contacts', 'invites', 'plans', 'myRoom', 'onboarded'];
+const PERSIST = ['safeTimer', 'board', 'profile', 'identity', 'groups', 'members', 'messages', 'settings', 'contacts', 'invites', 'plans', 'myRoom', 'onboarded'];
 
 export const useStore = create(() => ({
   onboarded: false,
@@ -55,7 +57,8 @@ export const useStore = create(() => ({
   battery: null,
   alert: null,              // incoming SOS { gid, m }
   rollcall: null,           // open roll call prompt { gid, id, name }
-  sosLocal: false           // my SOS countdown overlay
+  sosLocal: false,          // my SOS countdown overlay
+  safeTimer: null           // { until, note, gid } auto-SOS unless confirmed
 }));
 
 export const S = () => useStore.getState();

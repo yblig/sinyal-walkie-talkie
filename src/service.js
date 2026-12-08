@@ -8,6 +8,7 @@ import { sfx, buzz } from './lib/sfx.js';
 import { notify } from './lib/device.js';
 import { distM, onLocation, getTrail } from './lib/location.js';
 import { cloudGet, cloudPut, cloudList } from './lib/cloud.js';
+import { sendPush } from './lib/push.js';
 
 const TTL = 24 * 3600 * 1000;
 const T = {
@@ -210,16 +211,16 @@ export async function publishMeta(gid) {
   const g = S().groups[gid], k = await gkey(gid);
   if (!g || !k) return;
   if (g.unknown) return; // we never learnt the real name yet
-  const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, places: g.places || [], meet: g.meet || null, ts: Date.now() });
+  const body = await C.seal(k, { name: g.name, color: g.color, createdBy: g.createdBy, createdAt: g.createdAt, places: g.places || [], meet: g.meet || null, emoji: g.emoji || null, desc: g.desc || null, ts: Date.now() });
   const ok = await net.publish(T.meta(gid), body, { retain: true });
   if (ok && S().groups[gid] && !S().groups[gid].synced) patchGroup(gid, { synced: true });
-  const sig = g.name + '|' + g.color + '|' + JSON.stringify(g.places || []) + '|' + JSON.stringify(g.meet || null);
+  const sig = g.name + '|' + g.color + '|' + JSON.stringify(g.places || []) + '|' + JSON.stringify(g.meet || null) + '|' + (g.emoji || '') + '|' + (g.desc || '');
   if (S().groups[gid]?.cloudMeta !== sig && await cloudPut(`g/${gid}/meta`, body)) patchGroup(gid, { cloudMeta: sig });
   return ok;
 }
 
-export async function renameGroup(gid, name, color) {
-  patchGroup(gid, { name, color });
+export async function renameGroup(gid, name, color, extra = {}) {
+  patchGroup(gid, { name, color, ...extra });
   await publishMeta(gid);
 }
 
@@ -271,6 +272,8 @@ function applyMeta(gid, m) {
   const patch = {};
   if (g.unknown || !g.synced || g.name !== m.name || g.color !== m.color) Object.assign(patch, { name: m.name, color: m.color, createdBy: m.createdBy, createdAt: m.createdAt || g.createdAt, unknown: false, synced: true });
   if (m.places && JSON.stringify(m.places) !== JSON.stringify(g.places || [])) patch.places = m.places;
+  if (m.emoji !== undefined && m.emoji !== (g.emoji || null)) patch.emoji = m.emoji;
+  if (m.desc !== undefined && m.desc !== (g.desc || null)) patch.desc = m.desc;
   if (m.meet !== undefined && (!g.meet || !m.meet || (m.meet.ts || 0) >= (g.meet.ts || 0)) && JSON.stringify(m.meet) !== JSON.stringify(g.meet || null)) patch.meet = m.meet;
   if (Object.keys(patch).length) patchGroup(gid, patch);
 }
@@ -288,6 +291,9 @@ export function myCard() {
     uid: me.uid, name: me.name, color: me.color, phoneHash: me.phoneHash, phone: me.phone || null, ts: Date.now(),
     trail: st.shareLocation ? getTrail(40) : [],
     status: me.status || null,
+    push: me.push || null,
+    med: S().settings.medShare ? (S().settings.med || null) : null,
+    emoji: me.emoji || null,
     share: st.shareLocation,
     loc: loc ? { lat: +loc.lat.toFixed(7), lng: +loc.lng.toFixed(7), acc: loc.acc, ts: loc.ts, heading: loc.heading, speed: loc.speed } : null,
     room: room ? { planId: room.planId, roomId: room.roomId, name: room.name, type: room.type, conf: room.conf ?? 1, manual: S().myRoom.mode === 'manual', ts: room.ts || Date.now() } : null,
@@ -341,14 +347,25 @@ function watchPres(uid) {
 }
 
 // ------------------------------------------------------------------ messages
+// UI-side composer state (reply target, voice effect) read when sending
+export const compose = { reply: {}, fx: 'none' };
+function replyFor(gid) { const r = compose.reply[gid]; delete compose.reply[gid]; return r || undefined; }
+export const meHeader = () => { const me = S().profile; return { from: me.uid, name: me.name, color: me.color, emoji: me.emoji || undefined }; };
+
 export async function sendVoice(gid, { blob, dur, peaks, mime }) {
-  const me = S().profile, k = await gkey(gid);
+  return sendBlobMsg(gid, blob, { type: 'voice', dur: Math.round(dur * 10) / 10, peaks, mime, fx: compose.fx !== 'none' ? compose.fx : undefined, reply: replyFor(gid) }, 'Kamu: pesan suara');
+}
+export async function sendPhoto(gid, blob, { w, h, caption }) {
+  return sendBlobMsg(gid, blob, { type: 'photo', mime: blob.type || 'image/jpeg', w, h, caption: caption || undefined, reply: replyFor(gid) }, 'Kamu: 📷 foto');
+}
+async function sendBlobMsg(gid, blob, extra, last) {
+  const k = await gkey(gid);
   const id = `${Date.now().toString(36)}${C.randId(3)}`;
   const audio = await C.blobToB64(blob);
-  const msg = { id, from: me.uid, name: me.name, color: me.color, type: 'voice', dur: Math.round(dur * 10) / 10, peaks, mime, ts: Date.now() };
+  const msg = { id, ...meHeader(), ...extra, ts: Date.now() };
   await voiceStore.put(id, blob);
   addMessage(gid, { ...msg, heard: true, mine: true, status: 'sending' });
-  patchGroup(gid, { lastTs: msg.ts, lastText: 'Kamu: pesan suara' });
+  patchGroup(gid, { lastTs: msg.ts, lastText: last });
   let ok;
   if (audio.length <= CHUNK) ok = await net.publish(T.msg(gid, id), await C.seal(k, { ...msg, audio }), { retain: true });
   else {
@@ -358,10 +375,33 @@ export async function sendVoice(gid, { blob, dur, peaks, mime }) {
     ok = (await Promise.all(res)).every(Boolean) && await net.publish(T.msg(gid, id), await C.seal(k, { ...msg, parts }), { retain: true });
   }
   patchMessage(gid, id, { status: ok ? 'sent' : 'failed' });
+  notifyGroup(gid, msg);
   return ok;
 }
 
-const EVENT = new Set(['react', 'heard', 'unsend', 'rollans']);
+// Wake up members whose app is closed (iPhone home-screen app, browsers) with a push notification.
+const PUSH_TYPES = new Set(['voice', 'text', 'status', 'sos', 'ping', 'rollcall', 'checkin', 'meet', 'photo', 'poll', 'event']);
+export function notifyGroup(gid, m) {
+  if (!PUSH_TYPES.has(m.type)) return;
+  const g = S().groups[gid];
+  const me = S().profile;
+  const subs = [];
+  for (const c of Object.values(S().members[gid] || {})) {
+    if (c.uid === me.uid || !c.push) continue;
+    const p = S().pres[c.uid];
+    const away = Date.now() - (c.ts || 0) > 30000 || (p && p.online === false);
+    if (away || m.type === 'sos') subs.push(c.push);
+  }
+  if (!subs.length) return;
+  const urgent = m.type === 'sos';
+  sendPush(subs, {
+    title: urgent ? `🆘 SOS dari ${me.name}!` : `${me.name} · ${g?.name || 'Sinyal'}`,
+    body: urgent ? 'Butuh bantuan sekarang. Tap buat lihat lokasi.' : m.type === 'voice' ? `🎙️ Pesan suara ${Math.round(m.dur || 0)} dtk · tap buat dengerin` : msgLabel(m),
+    tag: `${gid}`.slice(0, 24), url: `./?open=${gid}`, urgent
+  });
+}
+
+const EVENT = new Set(['react', 'heard', 'unsend', 'rollans', 'vote', 'rsvp']);
 export function msgLabel(m) {
   switch (m.type) {
     case 'voice': return `pesan suara ${Math.round(m.dur || 0)} dtk`;
@@ -372,6 +412,10 @@ export function msgLabel(m) {
     case 'rollcall': return 'absen: semua aman?';
     case 'battery': return `baterai tinggal ${m.level}%`;
     case 'meet': return m.clear ? 'hapus titik kumpul' : `titik kumpul: ${m.label || 'di peta'}`;
+    case 'photo': return `📷 foto${m.caption ? ': ' + m.caption : ''}`;
+    case 'sticker': return m.sticker;
+    case 'poll': return `📊 voting: ${m.q}`;
+    case 'event': return `📅 agenda: ${m.title}`;
     default: return 'pesan';
   }
 }
@@ -381,14 +425,15 @@ export async function sendMsg(gid, type, extra = {}) {
   const me = S().profile, k = await gkey(gid);
   if (!k) return false;
   const id = `${Date.now().toString(36)}${C.randId(3)}`;
-  const msg = { id, from: me.uid, name: me.name, color: me.color, type, ts: Date.now(), ...extra };
+  const msg = { id, ...meHeader(), type, ts: Date.now(), ...(EVENT.has(type) ? {} : { reply: replyFor(gid) }), ...extra };
+  void me;
   if (EVENT.has(type)) applyEvent(gid, msg);
   else {
     addMessage(gid, { ...msg, mine: true, heard: true, status: 'sending' });
     patchGroup(gid, { lastTs: msg.ts, lastText: `Kamu: ${msgLabel(msg)}` });
   }
   const ok = await net.publish(T.msg(gid, id), await C.seal(k, msg), { retain: true });
-  if (!EVENT.has(type)) patchMessage(gid, id, { status: ok ? 'sent' : 'failed' });
+  if (!EVENT.has(type)) { patchMessage(gid, id, { status: ok ? 'sent' : 'failed' }); notifyGroup(gid, msg); }
   return ok;
 }
 export const sendPing = (gid, kind = 'ping') => sendMsg(gid, kind, kind === 'sos' && S().myLoc ? { loc: { lat: S().myLoc.lat, lng: S().myLoc.lng, acc: S().myLoc.acc } } : {});
@@ -409,6 +454,8 @@ function applyEvent(gid, ev) {
   if (ev.type === 'react') patchMessage(gid, t.id, { reacts: { ...(t.reacts || {}), [ev.from]: ev.emoji || null } });
   if (ev.type === 'heard' && !(t.heardBy || []).includes(ev.from)) patchMessage(gid, t.id, { heardBy: [...(t.heardBy || []), ev.from] });
   if (ev.type === 'rollans') patchMessage(gid, t.id, { answers: { ...(t.answers || {}), [ev.from]: { ok: ev.ok, name: ev.name, ts: ev.ts } } });
+  if (ev.type === 'vote') patchMessage(gid, t.id, { votes: { ...(t.votes || {}), [ev.from]: ev.opt } });
+  if (ev.type === 'rsvp') patchMessage(gid, t.id, { rsvp: { ...(t.rsvp || {}), [ev.from]: { go: ev.go, name: ev.name } } });
 }
 function flushPending(gid, id) {
   const p = pendingEv.get(gid);
@@ -486,7 +533,7 @@ async function handleMsg(gid, topic, m, packet) {
   if (S().messages[gid]?.some(x => x.id === m.id)) return;
   const mine = m.from === S().profile.uid;
   const { audio, parts: _parts, ...meta } = m;
-  if (m.type === 'voice' && audio) await voiceStore.put(m.id, C.b64ToBlob(audio, m.mime));
+  if ((m.type === 'voice' || m.type === 'photo') && audio) await voiceStore.put(m.id, C.b64ToBlob(audio, m.mime));
   const fresh = !packet?.retain || Date.now() - m.ts < 90000;
   const added = addMessage(gid, { ...meta, mine, heard: mine || !fresh ? mine : false });
   if (added) flushPending(gid, m.id);
@@ -503,12 +550,28 @@ async function handleMsg(gid, topic, m, packet) {
     if (S().settings.autoplay && !S().tx && !muted) player.enqueue({ id: m.id, gid, from: m.from, name: m.name, color: m.color, dur: m.dur });
     else if (!muted) { sfx('incoming'); buzz('light'); }
   } else if (!muted) {
-    sfx(m.type === 'ping' || m.type === 'rollcall' ? 'ping' : 'incoming'); buzz(m.type === 'ping' ? 'medium' : 'light');
+    const mentioned = m.text && new RegExp(`@${S().profile.name.split(' ')[0]}\\b`, 'i').test(m.text);
+    if (mentioned) toast(`${m.name} nyebut kamu: ${m.text.slice(0, 60)}`, 'info', 4000);
+    sfx(m.type === 'ping' || m.type === 'rollcall' || mentioned ? 'ping' : S().settings.tone || 'incoming'); buzz(m.type === 'ping' || mentioned ? 'medium' : 'light');
     if ((m.type === 'text' || m.type === 'status') && S().settings.tts) speak(`${m.name}: ${m.text}`);
     if (m.type === 'ping') toast(`${m.name} manggil semua di ${g?.name}`, 'info', 4000);
   }
   if (m.type === 'rollcall') set({ rollcall: { gid, id: m.id, name: m.name } });
+  if (m.type === 'event') scheduleEventReminder(gid, m);
   if (document.hidden && (!g?.muted || m.type === 'sos')) notify(`${m.name} · ${g?.name || 'Sinyal'}`, m.type === 'sos' ? 'SOS! Butuh bantuan' : m.type === 'voice' ? `Pesan suara (${Math.round(m.dur)} dtk)` : msgLabel(m));
+}
+
+// ---- agenda reminders (15 minutes before)
+const evTimers = new Map();
+export function scheduleEventReminder(gid, m) {
+  const at = m.at - 15 * 60000;
+  if (at < Date.now() || evTimers.has(m.id)) return;
+  const g = S().groups[gid];
+  evTimers.set(m.id, setTimeout(() => { sfx('ping'); toast(`📅 15 menit lagi: ${m.title}`, 'info', 6000); notify(g?.name || 'Agenda', `15 menit lagi: ${m.title}${m.place ? ' · ' + m.place : ''}`); }, Math.min(at - Date.now(), 2 ** 31 - 1)));
+  import('@capacitor/local-notifications').then(({ LocalNotifications }) => {
+    if (!Capacitor.isNativePlatform()) return;
+    LocalNotifications.schedule({ notifications: [{ id: Math.floor(Math.random() * 1e6), title: `📅 ${m.title}`, body: `15 menit lagi${m.place ? ' · ' + m.place : ''}`, schedule: { at: new Date(at) }, smallIcon: 'ic_stat_notify' }] }).catch(() => {});
+  });
 }
 
 // ---- places (geofences) & meeting point live in group meta
@@ -536,6 +599,8 @@ export function checkFences(gid, card) {
     if (was === undefined || was === inside || Date.now() - card.loc.ts > 5 * 60000) continue;
     const me = card.uid === S().profile.uid;
     const text = `${me ? 'Kamu' : card.name} ${inside ? 'sampai di' : 'pergi dari'} ${p.name}`;
+    const rem = me && inside && (S().settings.reminders || {})[p.id];
+    if (rem) { sfx('ping'); buzz('heavy'); toast(`🔔 Pengingat di ${p.name}: ${rem}`, 'info', 8000); notify(`🔔 Kamu sampai di ${p.name}`, rem); }
     addMessage(gid, { id: `geo${Date.now().toString(36)}${C.randId(2)}`, type: 'geo', text, in: inside, place: p.name, from: card.uid, name: card.name, color: card.color, ts: Date.now(), mine: false, heard: true, local: true });
     if (!me) { if (!g.muted && !quietNow()) { sfx('join'); buzz('light'); } toast(text, 'ok', 3500); if (document.hidden) notify(g.name, text); }
   }

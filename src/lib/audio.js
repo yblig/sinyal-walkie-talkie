@@ -35,7 +35,8 @@ class AudioManager {
     };
     ['pointerdown', 'touchend', 'keydown'].forEach(e => window.addEventListener(e, unlock, true));
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.ctx.suspend(); else this.ctx.resume();
+      // keep audio alive in the background when the radio should stay audible (screen off / app hidden)
+      if (document.hidden) { if (!window.__keepAudio) this.ctx.suspend(); } else this.ctx.resume();
     });
   }
 

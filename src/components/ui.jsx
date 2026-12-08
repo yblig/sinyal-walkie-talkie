@@ -102,12 +102,12 @@ export function initials(name = '') {
   return (p[0][0] + (p[1]?.[0] || '')).toUpperCase();
 }
 
-export function Avatar({ name, color = '#ff7a1a', size = 44, online, ring }) {
+export function Avatar({ name, color = '#ff7a1a', size = 44, online, ring, emoji }) {
   return (
     <div className="avatar" style={{ width: size, height: size, fontSize: size * 0.38,
       background: `radial-gradient(circle at 30% 25%, color-mix(in srgb, ${color} 55%, #fff), ${color} 55%, color-mix(in srgb, ${color} 70%, #000))`,
       boxShadow: ring ? `0 0 0 3px var(--bg), 0 0 0 5px ${ring}` : undefined }}>
-      {initials(name)}
+      {emoji ? <span style={{ fontSize: size * 0.55, textShadow: 'none' }}>{emoji}</span> : initials(name)}
       {online !== undefined && <span className={`dot ${online ? 'on' : ''}`} />}
     </div>
   );
